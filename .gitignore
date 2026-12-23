@@ -18,7 +18,7 @@ runtime/
 __pycache__/
 *.py[cod]
 *.pyo
-.pyd
+*.pyd
 .pytest_cache/
 .venv/
 venv/
@@ -63,3 +63,5 @@ desktop.ini
 adbkey
 adbkey.pub
 local.properties
+*.tar.xz
+_private_backup/

@@ -121,7 +121,7 @@ OPLUS_FIELDS = (
 # 注意：这里只影响 FCC/SOH 口径，与用户手动选择的“单电芯/串联双电芯”功率开关无关。
 DUAL_CELL_MODELS = {"V2157A", "V2301A"}
 
-# 本版本不内置任何机型库：容量基准只来自用户手动填写（按机型保存在配置中）。
+# 本版本不内置机型容量数据库：容量基准只来自用户手动填写（按机型保存在配置中）。
 # 实时监控的电压/功率折算由用户选择的电芯类型（cells=1 单电芯，cells=2 串联双电芯）决定。
 
 CSV_FIELDS = [
@@ -1953,12 +1953,12 @@ def derive(
     if series_cells > 1 and current_a is not None:
         notes.append(
             "已选择串联双电芯：系统仅上报单节电压，电池端功率按 |电流| × 单节电压 × 2 计算，"
-            "不含充电器转换损耗。该选择仅影响实时监控的电压/功率换算，不改变电池健康度。"
+            "不含充电器转换损耗。该选择仅用于功率相关的电压换算，不改变电池健康度。"
         )
     elif cell_choice == 2 and voltage_v is not None and voltage_v > 5.6:
         notes.append(
             "已选择串联双电芯，但端电压已高于 5.6 V，系统上报的应是整包电压，功率未再乘 2。"
-            "该选择仅影响实时监控的电压/功率换算，不改变电池健康度。"
+            "该选择仅用于功率相关的电压换算，不改变电池健康度。"
         )
     counter_ua, sources["charge_counter_mah"] = _first_valid(
         lambda x: normalize_counter(x, level_pct),
@@ -1978,7 +1978,7 @@ def derive(
     if found:
         learned_capacity = mah_from(found.group(1))
 
-    # 容量基准只来自用户手动填写（按机型保存）。本版本不内置任何机型库，
+    # 容量基准只来自用户手动填写（按机型保存）。本版本不内置机型容量数据库，
     # 也不再用设备自报的设计值回填额定/典型容量（部分 ROM 直接等于典型容量，不可信）。
     rated_override = _positive_finite(design_override)
     if rated_override is not None and not 100 <= rated_override <= 100000:

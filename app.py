@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""电池观测台 —— charge.py 的可视化桌面面板（Apple iOS 26 液态玻璃版）。
+"""电池观测台 —— charge.py 的可视化桌面面板（液态玻璃版）。
 
 启动：
     python app.py            正常模式（连接手机后可用）
@@ -76,6 +76,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -344,7 +345,7 @@ class AutoHeightLabel(QLabel):
 
 
 class GlassCard(QFrame):
-    """Apple iOS 26 液态玻璃卡片：多层投影 + 磨砂主体 + 凸透镜高光 + 对角镜面亮边 + 光标追踪高光。"""
+    """液态玻璃卡片：多层投影 + 磨砂主体 + 凸透镜高光 + 对角镜面亮边 + 光标追踪高光。"""
 
     def __init__(
         self,
@@ -815,7 +816,7 @@ def make_section_header(title: str, icon_name: str, color: str = theme.ACCENT, t
 
 
 class LiquidButton(QPushButton):
-    """Apple iOS 26 液态玻璃胶囊按钮：平滑悬停高光、按压弹性微沉、矢量图标。"""
+    """液态玻璃胶囊按钮：平滑悬停高光、按压弹性微沉、矢量图标。"""
 
     def __init__(
         self,
@@ -3019,7 +3020,11 @@ class SettingsPage(QWidget):
         tcol.setSpacing(2)
         tcol.addWidget(text_label("设置", "H1"))
         tcol.addWidget(text_label("ADB 调试环境、机型容量基准与健康度计算口径说明", "Muted"))
-        root.addLayout(tcol)
+        heading_row = QHBoxLayout()
+        heading_row.addLayout(tcol, 1)
+        self.license_button = button("开源许可与第三方组件", "book", self.show_licenses, height=36)
+        heading_row.addWidget(self.license_button)
+        root.addLayout(heading_row)
         root.addWidget(make_rule())
 
         # ── 卡片 1：设备与 adb ──
@@ -3080,7 +3085,7 @@ class SettingsPage(QWidget):
         cell_lbl = text_label("电芯类型", "CardTitle")
         cell_lbl.setStyleSheet(f"color:{theme.INK};font-size:12.8px;font-weight:700;")
         cell_head.addWidget(cell_lbl)
-        cell_pill = QLabel("仅影响实时监控功率")
+        cell_pill = QLabel("用于功率换算")
         cell_pill.setStyleSheet(
             f"color:{theme.ACCENT};background:rgba(90,108,246,0.10);border:1px solid rgba(90,108,246,0.22);"
             "border-radius:9px;padding:2px 9px;font-size:10.5px;font-weight:600;"
@@ -3173,6 +3178,47 @@ class SettingsPage(QWidget):
         card3.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         root.addWidget(card3)
         root.addStretch(1)
+
+    def license_dialog(self):
+        # Read only the local disclosure documents, including nested third-party notices.
+        directory = charge.APP_DIR
+        dialog = QDialog(self)
+        dialog.setWindowTitle("开源许可与第三方组件")
+        dialog.resize(790, 550)
+        layout = QVBoxLayout(dialog)
+        title = QLabel("BatteryScope Ultra  ·  GPL-3.0-only     /     Qt、PySide6 与 Shiboken6  ·  LGPLv3")
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        menu = QComboBox()
+        viewer = QPlainTextEdit()
+        viewer.setReadOnly(True)
+        viewer.setObjectName("LicenseText")
+        layout.addWidget(menu)
+        layout.addWidget(viewer, 1)
+        files = [directory / name for name in (
+            "THIRD_PARTY_NOTICES.md", "SOURCE_CODE.md", "LICENSE", "docs/THIRD_PARTY_INVENTORY.md",
+            "LICENSES/LGPL-3.0.txt", "LICENSES/GPL-3.0.txt")]
+        files.extend(p for p in sorted((directory / "LICENSES").rglob("*"))
+                     if p.is_file() and p not in files and p.suffix.lower() in (".txt", ".md", ".json"))
+        menu.addItems([p.relative_to(directory).as_posix() for p in files])
+
+        def display(index):
+            try:
+                viewer.setPlainText(files[index].read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                viewer.setPlainText("无法读取本地文档，请完整解压发布包后再试。")
+
+        menu.currentIndexChanged.connect(display)
+        display(0)
+        layout.addWidget(button("关闭", "check", dialog.accept, height=34), 0, Qt.AlignRight)
+        return dialog
+
+    def show_licenses(self):
+        dialog = self.license_dialog()
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def refresh(self):
         adb = self.win.adb_exe or "尚未检测到 ADB"
@@ -3659,7 +3705,7 @@ class _MenuRowButton(QPushButton):
 
 
 class ExportMenu(QWidget):
-    """自绘 Apple iOS 26 液态玻璃导出下拉菜单（带投影与平滑滑入动效）。"""
+    """自绘 液态玻璃导出下拉菜单（带投影与平滑滑入动效）。"""
 
     def __init__(self, parent=None):
         super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
@@ -4128,17 +4174,7 @@ class CapacityDialog(GlassDialog):
         super().__init__(parent)
         self.model = model or "未知机型"
         self.query = f"{self.model} 电池 典型容量 额定容量 mAh 单电芯还是双电芯"
-        self.ai_prompt = (
-            f"请帮我核对手机 {self.model} 的电池规格，我要用它来校准电池健康度检测和实时充电功率显示。"
-            "请优先依据厂商官网参数页、说明书或可靠参数库，不要猜测，也不要拿第三方更换电池的容量代替原厂规格：\n"
-            "1. 这台手机原厂的典型容量是多少 mAh？\n"
-            "2. 原厂的额定容量是多少 mAh？（如果没有单独标注，请直接说明，不要用典型容量冒充）\n"
-            "3. 这台手机是单电芯还是双电芯？如果是双电芯，属于串联还是并联？请明确告诉我：在电池检测软件里应该勾选「单电芯」还是「串联双电芯」。这决定实时监控功率是否需要按单节电压 × 2 计算。\n"
-            "4. 如果是双电芯，请给出整机总容量（等效容量）以及单节电芯容量。\n"
-            "5. 同一机型代号是否存在不同容量版本或地区差异？如果有，请说明如何区分。\n"
-            "6. 请附上信息来源链接，并摘录页面里与容量、电芯类型有关的原文。\n"
-            "如果查不到，或者不同来源互相矛盾，请直接说明，不要编造数字。"
-        )
+        self.ai_prompt = f"帮我查询 {self.model} 的原厂电池规格，典型容量和额定容量分别是多少？电池是单电芯还是双电芯？"
         self.setWindowTitle("补充容量基准")
         self.setFixedWidth(576)
 
@@ -4254,7 +4290,7 @@ class CapacityDialog(GlassDialog):
         top.addLayout(tcol, 1)
         ac.addLayout(top)
 
-        ai_help = text_label("点击下方按钮跳转到千问网页版：自动复制搜索词到剪贴板并打开第三方网页，查询结果以手机厂商官方规格为准。", "Muted")
+        ai_help = text_label("将覆盖剪贴板并打开第三方网页，需自行粘贴发送。请以厂商官方规格为准。", "Muted")
         ai_help.setWordWrap(True)
         ai_help.setStyleSheet(
             f"color:{theme.INK2};font-size:11.4px;line-height:150%;background:transparent;"
@@ -4340,7 +4376,7 @@ class CapacityDialog(GlassDialog):
         self.cell_selector = CellSelector()
         lay.addWidget(self.cell_selector)
         cell_hint = text_label(
-            "只影响实时监控的电压/功率换算，不影响电池健康度。拿不准请用「使用千问网页版搜索」查询。",
+            "影响按单节电压换算的电压和功率，不影响电池健康度。拿不准请用「使用千问网页版搜索」查询。",
             "Muted",
         )
         cell_hint.setWordWrap(True)
@@ -5283,6 +5319,9 @@ def main() -> int:
                  and win.findChild(QLabel, "VersionBadge").text() == "V3.3"
                  and not win.grab().isNull() and not app.windowIcon().isNull())
         wifi_check.close()
+        licenses = win.page_set.license_dialog()
+        valid = valid and "GPL-3.0-only" in licenses.findChild(QPlainTextEdit, "LicenseText").toPlainText()
+        licenses.close()
         if valid:
             import tempfile
             with tempfile.TemporaryDirectory(prefix="BatteryScope_") as directory:

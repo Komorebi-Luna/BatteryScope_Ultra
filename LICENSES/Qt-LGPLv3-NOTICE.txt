@@ -5,7 +5,9 @@ libraries are separate DLL files inside the application's _internal directory, s
 inspected and replaced by the user. You may modify and replace these libraries and reverse
 engineer the application for debugging such modifications.
 
-Qt source and release archives: https://download.qt.io/archive/qt/
-Qt for Python (PySide6) source: https://code.qt.io/cgit/pyside/pyside-setup.git/
-Qt copyright and license details: https://doc.qt.io/qt-6/licensing.html
-The complete LGPLv3 and GPLv3 license texts are included in LICENSES/ (LGPL-3.0.txt, GPL-3.0.txt).
+Copyright The Qt Company Ltd. and other contributors.
+The unmodified libraries are under _internal/PySide6/ and _internal/shiboken6/.
+Corresponding sources are separate assets in the same release. See SOURCE_CODE.md.
+https://download.qt.io/archive/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz
+https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz
+See LGPL-3.0.txt, GPL-3.0.txt and Qt-Third-Party-Notices.txt in LICENSES/.

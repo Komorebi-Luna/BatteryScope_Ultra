@@ -23,3 +23,7 @@ LICENSES/Android-Platform-Tools-NOTICE.txt -text
 *.dll binary
 *.exe binary
 *.pyd binary
+
+LICENSES/Qt-Third-Party-Notices.txt text eol=lf
+LICENSES/Python-Vendored.txt text eol=lf
+LICENSES/Runtime-Licenses.txt text eol=lf

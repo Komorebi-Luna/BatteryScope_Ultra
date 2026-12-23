@@ -7,17 +7,18 @@ BatteryScope Ultra 原创源代码与文档以 **GPL-3.0-only** 发布，完整�
 | 组件 | 版本 | 协议 | 发布包内位置 | 是否修改 |
 |---|---|---|---|---|
 | Qt 6（Core、Gui、Widgets、PrintSupport、Svg、Network、OpenGL 及实际收集的插件） | 6.12.1 | LGPL-3.0（另有 GPLv3/商业授权） | `_internal/PySide6/` | 否，动态库独立可替换 |
-| PySide6 / Shiboken6 | 6.12.1 | LGPL-3.0 / GPLv3 | `_internal/PySide6/` | 否 |
+| PySide6 / Shiboken6 | 6.12.1 | LGPL-3.0 / GPLv3 | `_internal/PySide6/`、`_internal/shiboken6/` | 否 |
 | Android SDK Platform-Tools（ADB，仅 5 个原始文件） | 37.0.1 | Apache-2.0（所含其他第三方组件适用其各自许可） | `_internal/platform-tools/`，运行时由 `windows_runtime.py` 缓存到用户目录 | 否；保留原始 `NOTICE.txt` 与 `source.properties` |
 | CPython Windows runtime（由 PyInstaller 收集，非独立官方 embeddable ZIP） | 3.13.14 | PSF License | `_internal/python313.dll` 及标准库扩展 | 否 |
-| OpenSSL | 3.5.7 | Apache-2.0 | `_internal/libcrypto-3-x64.dll`、`libssl-3-x64.dll` | 否 |
-| libffi / Expat / bzip2 / xz / zlib 等 | 随 CPython/Qt 构建 | 各自开源许可 | `_internal/` | 否 |
-| Microsoft Visual C++ Runtime | 随 CPython/Qt 构建 | Microsoft 再分发条款（非开源许可） | `_internal/VCRUNTIME140*.dll`、`MSVCP140*.dll`、`ucrtbase.dll`、`api-ms-win-*.dll` | 否 |
-| PyInstaller（bootloader、runtime hooks） | 6.22.3 | GPL-2.0-or-later with Bootloader Exception | exe 内嵌 | 否 |
+| OpenSSL | 3.0.21 | Apache-2.0 | `_internal/libcrypto-3.dll`、`libssl-3.dll` | 否 |
+| libffi / Expat / bzip2 / liblzma / zlib / mpdecimal | 随 CPython 构建 | [各自条款](LICENSES/Additional-Runtime-Notices.md) | `_internal/` | 否 |
+| PyInstaller（bootloader、runtime hooks） | 6.22.3 | GPL-2.0-or-later with Bootloader Exception，运行时钩子适用 Apache-2.0 | exe 内嵌 | 否 |
 | setuptools | 84.2.1 | MIT | exe 内嵌 PYZ | 否 |
 | packaging | 26.4 | Apache-2.0 / BSD-2-Clause | exe 内嵌 PYZ | 否 |
 | Segno | 1.6.6 | BSD-3-Clause | exe 内嵌 | 否 |
 | BatteryScope UI 字体（Noto Sans SC 子集） | 随项目 | SIL OFL 1.1（已重命名字体族 `BatteryScope UI SC`，保留原版权与 OFL） | `_internal/assets/`、`assets/` | 是（子集化/重命名） |
+
+详见 [Python 嵌套依赖](LICENSES/Python-Vendored.txt)、[底层运行库](LICENSES/Runtime-Licenses.txt) 和 [Qt 内置第三方声明](LICENSES/Qt-Third-Party-Notices.txt)。Windows UCRT、Microsoft Visual C++ x64 运行库由系统或用户安装，本包不附带其 DLL。
 
 ## 2. 从正式发布中排除的组件
 

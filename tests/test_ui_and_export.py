@@ -123,7 +123,7 @@ class TestUiAndExportUltra(unittest.TestCase):
                 self.assertEqual(dlg2.values(), (4800.0, 5000.0))
                 self.assertEqual(dlg2.cells(), 2)
                 self.assertIn("单电芯", dlg2.ai_prompt)
-                self.assertIn("串联双电芯", dlg2.ai_prompt)
+                self.assertEqual(dlg2.ai_prompt, "帮我查询 TEST2S 的原厂电池规格，典型容量和额定容量分别是多少？电池是单电芯还是双电芯？")
             finally:
                 dlg2.close()
 

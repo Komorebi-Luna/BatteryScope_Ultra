@@ -39,7 +39,7 @@ def _run_tests() -> None:
     print("[build] Running test suite...")
     import os
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1")
-    subprocess.check_call([sys.executable, str(ROOT / "tests" / "run_all.py")], cwd=str(ROOT), env=env)
+    subprocess.check_call([sys.executable, str(ROOT / "tests" / "run_all.py"), "--require-all"], cwd=str(ROOT), env=env)
 
 
 def _verify_pe_icon(exe_path: Path) -> None:
@@ -108,14 +108,11 @@ def main(argv: list[str] | None = None) -> int:
         doc_src = ROOT / doc_name
         if doc_src.is_file():
             shutil.copy2(doc_src, copy_target / doc_name)
-    if args.onedir:
-        for dir_name in DOC_DIRS:
-            src_dir = ROOT / dir_name
-            if src_dir.is_dir():
-                dst_dir = copy_target / dir_name
-                if dst_dir.exists():
-                    shutil.rmtree(dst_dir)
-                shutil.copytree(src_dir, dst_dir)
+    for dir_name in DOC_DIRS:
+        src_dir = ROOT / dir_name
+        if src_dir.is_dir():
+            dst_dir = copy_target / dir_name
+            shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
 
     _verify_pe_icon(exe_path)
     subprocess.run([str(exe_path), "--self-test"], cwd=copy_target, check=True, timeout=70)

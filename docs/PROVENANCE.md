@@ -14,11 +14,11 @@
 - 欧加系公开内核节点（OnePlus 开源内核 `oplus_configfs.c`）：
   <https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8650/blob/38d50357db2728300a61b6f757f2d3a09651c155/vendor/oplus/kernel/charger/v2/oplus_configfs.c>
   该文件中可查到的接口包括：`battery_fcc`、`battery_rm`、`battery_soh`、`design_capacity`、`battery_manu_date`、`vbat_uv` 等，以及 `oplus_chg` 类与 `battery` 设备的创建。其中 `vbat_uv` 在该内核实现中为阈值语义（`vbat_uv_thr`），本项目不将其作为实时端电压用于功率计算。
-- Android 系统电池服务字段（`dumpsys battery`、`BatteryManager`/`HealthInfo` 等）为 Android 公共接口；不同厂商与系统版本对同一节点的含义、单位、权限可能存在差异，相关读数仅供参考。
+- Android 系统电池服务字段（`dumpsys battery`、`BatteryManager`/`HealthInfo` 等）包括 Android 标准接口及厂商扩展字段；不同厂商与系统版本对同一节点的含义、单位、权限可能存在差异，相关读数仅供参考。
 
 ## 3. 与第三方应用的关系
 
-- 本项目与 DevCheck、加加电池等任何第三方应用无关联、无合作、无官方授权；未在发行内容中使用其名称、Logo、界面素材、代码或数据库。
+- 本项目与 DevCheck、加加电池等任何第三方应用无关联、无合作、无官方授权；仅为说明开发来源而提及名称，未使用其 Logo、界面素材、代码或数据库。
 - 项目历史中曾对公开 APK 做过只读字符串级比对（结果保存在仓库外私人开发档案，不随项目公开）；该比对仅用于内部核查，不应被理解为法律意义上的“无相似性鉴定”。
 - 不同设备厂商及系统版本可能对相同接口采用不同含义、单位或权限策略，相关读数仅用于参考。
 

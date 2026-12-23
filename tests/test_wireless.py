@@ -202,7 +202,7 @@ class WirelessUI(unittest.TestCase):
             win._release_adb_services()
             stop2.assert_not_called()
 
-        # 默认 5037 在程序启动前就存在（其它工具）：只停 15037，不动 5037
+        # 外部 5037 和 15037 均不归本实例所有，均保留
         win2 = self.app.MainWindow(demo=True)
         win2.demo = False
         win2.adb_exe = dummy

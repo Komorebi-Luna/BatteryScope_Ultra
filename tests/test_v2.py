@@ -503,7 +503,7 @@ class Desktop(unittest.TestCase):
         self.assertNotIn("SERIAL", dlg.ai_prompt.upper())
         self.assertNotIn("PID110", dlg.ai_prompt)
         self.assertIn("双电芯", dlg.ai_prompt)
-        self.assertIn("不要编造", dlg.ai_prompt)
+        self.assertEqual(dlg.ai_prompt, "帮我查询 23113RKC6C 的原厂电池规格，典型容量和额定容量分别是多少？电池是单电芯还是双电芯？")
         self.assertEqual(dlg._ai_btn.text(), "使用千问网页版搜索")
         labels = [lab.text() for lab in dlg.findChildren(self.app.QLabel)]
         self.assertIn("AI 一键查电池规格", labels)
@@ -726,6 +726,30 @@ class Desktop(unittest.TestCase):
                 self.assertIn("暂无设备历史记录", page.info.text())
             finally:
                 self.app.charge.HISTORY_CSV = orig
+
+    def test_full_charge_display_threshold(self):
+        for value, expected in [(None, False), ("", False), ("99.94", False),
+                                ("99.95", True), (100, True)]:
+            with self.subTest(value=value):
+                self.assertEqual(self.app.history_row_is_full({"level_pct": value}), expected)
+
+    def test_license_dialog_reads_local_documents(self):
+        page = self.win.page_set
+        dialog = page.license_dialog()
+        try:
+            menu = dialog.findChild(self.app.QComboBox)
+            text = dialog.findChild(self.app.QPlainTextEdit, "LicenseText")
+            self.assertTrue(text.isReadOnly())
+            self.assertIn("GPL-3.0-only", text.toPlainText())
+            for name, marker in [("SOURCE_CODE.md", "6.12.1"),
+                                 ("LICENSES/LGPL-3.0.txt", "GNU LESSER GENERAL PUBLIC LICENSE")]:
+                index = menu.findText(name)
+                self.assertGreaterEqual(index, 0)
+                menu.setCurrentIndex(index)
+                self.assertIn(marker, text.toPlainText())
+        finally:
+            dialog.close()
+            dialog.deleteLater()
 
     def test_history_marks_not_full_and_excludes_from_curve(self):
         w = self.win

@@ -8,7 +8,7 @@
 - 个人 `data/` 目录中的历史记录与配置；
 - 可直接利用的漏洞细节与利用代码。
 
-请通过 GitHub 仓库的 **Security → Report a vulnerability**（Security Advisories）私下报告，或联系维护者在仓库主页公布的安全联系方式（在正式建立仓库后补充；本文件不虚构不存在的邮箱或地址）。
+请通过 GitHub 仓库的 **Security → Report a vulnerability**（Security Advisories）私下报告。若入口不可用，可在公开 Issue 中仅请求私下联络方式，勿附敏感信息。
 
 报告时请说明：受影响版本、Windows 版本、复现步骤、影响范围；如需提供日志，请先移除设备序列号、用户名、路径及配对信息。
 

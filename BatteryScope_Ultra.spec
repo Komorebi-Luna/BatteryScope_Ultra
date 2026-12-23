@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 6.x build specification for BatteryScope Ultra (one-file GUI)."""
+"""PyInstaller 6.x build specification for BatteryScope Ultra (Windows GUI)."""
 
 from pathlib import Path
 import os
@@ -71,6 +71,10 @@ _EXCLUDE_QT_PATH_PARTS = (
 def _keep(entry):
     name = Path(entry[0]).name.lower()
     norm = str(entry[0]).replace("\\", "/").lower()
+    # UCRT is part of Windows 10/11. Use Microsoft's installed x64 VC++ runtime.
+    if name.endswith(".dll") and name.startswith(("api-ms-win-", "ext-ms-win-", "ucrtbase",
+                                                  "msvcp140", "vcruntime140", "concrt140")):
+        return False
     if name in _EXCLUDE_QT_BASENAMES:
         return False
     return not any(part in norm for part in _EXCLUDE_QT_PATH_PARTS)
