@@ -1,0 +1,20 @@
+# BatteryScope Ultra V3.3 official build lock (Windows x64, Python 3.13.14)
+# Verified 2026-12-23 with CPython 3.13.14 x64, setuptools 84.2.1, packaging 26.4
+PySide6==6.12.1
+PySide6-Essentials==6.12.1
+PySide6-Addons==6.12.1
+shiboken6==6.12.1
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+Cython==3.1.6
+segno==1.6.6
+setuptools==84.2.1
+packaging==26.4
+# Test / asset generation (not bundled at runtime)
+pytest>=7.4.0
+pypdf>=5.0
+Pillow>=10.0.0
+numpy>=1.26.0
+fonttools>=4.0.0
+# External compiler: Zig 0.13.0 (provide via ZIG_EXE or PATH)
+# Python headers + python313.lib must match the CPython 3.13.x x64 interpreter.

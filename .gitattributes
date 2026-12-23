@@ -1,0 +1,25 @@
+* text=auto
+
+*.py text eol=lf
+*.md text eol=lf
+*.spec text eol=lf
+*.json text eol=lf
+*.bat text eol=crlf
+*.txt text
+
+# Preserve Google's upstream NOTICE byte-for-byte (no EOL conversion)
+platform-tools/NOTICE.txt -text
+platform-tools/source.properties -text
+assets/OFL.txt -text
+assets/Segno-LICENSE.txt -text
+LICENSES/Android-Platform-Tools-NOTICE.txt -text
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.ttf binary
+*.dll binary
+*.exe binary
+*.pyd binary

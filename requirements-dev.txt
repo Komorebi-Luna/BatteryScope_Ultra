@@ -1,0 +1,10 @@
+-r requirements.txt
+
+# Packaging & testing
+pyinstaller>=6.10.0
+pytest>=7.4.0
+pypdf>=5.0
+
+# Optional: only needed if regenerating assets/app.ico via scripts/generate_icon.py
+Pillow>=10.0.0
+numpy>=1.26.0

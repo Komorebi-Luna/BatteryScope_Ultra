@@ -1,0 +1,65 @@
+# Local user data (history, device identity, config) — never commit
+data/
+data_*/
+snapshots/
+
+# Build / packaging / temporary artifacts
+build/
+dist/
+output/
+release/
+tmp/
+backup/
+runtime/
+*.log
+*.tmp
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*.pyo
+.pyd
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Local binaries & archives at repository root (use GitHub Releases)
+/*.exe
+/*.zip
+/*.7z
+/*.rar
+/*.msi
+
+# Keep only the five files needed by the app from Android Platform-Tools
+/platform-tools/*
+!/platform-tools/adb.exe
+!/platform-tools/AdbWinApi.dll
+!/platform-tools/AdbWinUsbApi.dll
+!/platform-tools/NOTICE.txt
+!/platform-tools/source.properties
+
+# Local secrets / environment
+.env
+.env.*
+*.pem
+*.key
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
+# Third-party apps / reverse-engineering artifacts / certificates / local keys
+*.apk
+*.apks
+*.xapk
+*.dex
+*.smali
+*.jks
+*.pfx
+*.p12
+adbkey
+adbkey.pub
+local.properties

@@ -1,0 +1,11 @@
+BatteryScope Ultra uses Qt 6.12.1, Qt for Python (PySide6) 6.12.1 and Shiboken6 6.12.1 under GNU LGPL v3.0.
+
+The official Windows release uses a PyInstaller onedir layout. Qt/PySide6/Shiboken6 dynamic
+libraries are separate DLL files inside the application's _internal directory, so they can be
+inspected and replaced by the user. You may modify and replace these libraries and reverse
+engineer the application for debugging such modifications.
+
+Qt source and release archives: https://download.qt.io/archive/qt/
+Qt for Python (PySide6) source: https://code.qt.io/cgit/pyside/pyside-setup.git/
+Qt copyright and license details: https://doc.qt.io/qt-6/licensing.html
+The complete LGPLv3 and GPLv3 license texts are included in LICENSES/ (LGPL-3.0.txt, GPL-3.0.txt).
