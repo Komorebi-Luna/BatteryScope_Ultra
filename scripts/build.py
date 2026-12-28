@@ -2,8 +2,8 @@
 """One-click PyInstaller build script for BatteryScope Ultra.
 
 Usage:
-    python scripts/build.py              # run tests, build onefile dist/BatteryScope_Ultra_V4.1.exe
-    python scripts/build.py --onedir     # run tests, build official onedir dist/BatteryScope_Ultra_V4.1/
+    python scripts/build.py              # run tests, build onefile dist/BatteryScope_Ultra_V4.2.exe
+    python scripts/build.py --onedir     # run tests, build official onedir dist/BatteryScope_Ultra_V4.2/
     python scripts/build.py --skip-test  # skip test runner and build directly
     python scripts/build.py --clean-only # remove build/ and dist/
 """
@@ -20,8 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = ROOT / "BatteryScope_Ultra.spec"
-EXE_NAME = "BatteryScope_Ultra_V4.1.exe"
-APP_NAME = "BatteryScope_Ultra_V4.1"
+EXE_NAME = "BatteryScope_Ultra_V4.2.exe"
+APP_NAME = "BatteryScope_Ultra_V4.2"
 DOC_FILES = ("使用说明.txt", "更新日志.txt", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "SOURCE_CODE.md", "PRIVACY.md", "SECURITY.md", "CONTRIBUTING.md")
 DOC_DIRS = ("LICENSES", "docs")
 

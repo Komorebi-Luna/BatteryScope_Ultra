@@ -1,4 +1,4 @@
-# BatteryScope Ultra V4.1
+# BatteryScope Ultra V4.2
 
 **Windows 桌面端 Android 电池健康度与充电功率观测工具**：通过已授权的 ADB（USB 调试或无线调试）只读采集电池信息，测量满充容量、健康度、厂商 SOH，并显示实时充电功率曲线、导出检测报告。
 
@@ -13,8 +13,8 @@
 
 请到本仓库的 **Releases** 页面下载最新 Windows 发布包：
 
-- 文件名：`BatteryScope_Ultra_V4.1_Windows_x64.zip`
-- 解压后得到 `BatteryScope Ultra V4.1/` 目录，双击其中的 `BatteryScope_Ultra_V4.1.exe` 即可运行
+- 文件名：`BatteryScope_Ultra_V4.2_Windows_x64.zip`
+- 解压后得到 `BatteryScope Ultra V4.2/` 目录，双击其中的 `BatteryScope_Ultra_V4.2.exe` 即可运行
 - 系统要求：Windows 10（1809 及以上）/ Windows 11 x64。若电脑缺少微软 Visual C++ v14 x64 运行库，请先安装微软官方组件（安装时可能需要管理员权限） https://aka.ms/vs/17/release/vc_redist.x64.exe
 - 发布包采用 PyInstaller **onedir** 布局（exe + `_internal/` 依赖目录），Qt/PySide6 动态库为独立文件，便于审计与按 LGPL-3.0 替换
 - 发布包内包含 `使用说明.txt`、`更新日志.txt`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/` 全部许可文本
@@ -38,11 +38,11 @@
 - **复测与导出** 无异常且电量上升至少 40 个百分点、持续 10 分钟，结束后可点「计入复测」。同一设备、容量基准、倍率及计量方式下取最近 3–5 次摘要的中位数。「导出明细」另存本次 CSV。两者均不修改概览评级或 20 列历史。
 - 仅有电量百分比时无法测容。系统电量校正、温度及后台负载会影响结果。详见 [使用说明](使用说明.txt)。
 
-[查看 V4.1 更新日志](docs/CHANGELOG-V4.1.md) · [查看 V4.0 更新日志](docs/CHANGELOG-V4.0.md)
+[查看 V4.2 更新日志](docs/CHANGELOG-V4.2.md) · [查看 V4.1 更新日志](docs/CHANGELOG-V4.1.md) · [查看 V4.0 更新日志](docs/CHANGELOG-V4.0.md)
 
 ## 界面预览
 
-![V4.1 充电测容演示](docs/screenshots/charge-session.png)
+![V4.2 充电测容演示](docs/screenshots/charge-session.png)
 
 以下为 V3.3 既有功能截图。
 
@@ -56,6 +56,7 @@
 - **电芯类型必选**：新机型需手动勾选「单电芯」或「串联双电芯」；用于电池端功率相关的电压换算（概览采集与实时监控；串联双电芯且系统只报单节电压时 × 2），不改变 FCC、SOH、容量基准和健康度评级规则
 - **连接方式**：USB 调试 + 无线调试（Android 11+ 扫码或配对码），合并本机 5037 / 15037 两个 ADB 服务，内置 Platform-Tools
 - **实时监控**：默认 1 秒采样，功率曲线（纵轴每格 10 W、不设固定上限）+ 电量时间曲线（每 20% 一格），摘要条显示时段、时长、电量起止（`电量 63% → 61%（-2%）`）与能量变化，支持导出高清 PNG
+- **监控中可刷新**：实时监控运行期间可返回电池概览点击「刷新设备」或「重新采集」，无需先停止监控，监控继续采样且已采集曲线保留；只有刷新发现当前手机已下线时才自动结束本次监控。切换另一台手机、管理无线连接或开始充电测容前仍需先停止监控
 - **检测报告**：一键导出 PNG / PDF，含三框指南（建议测试条件 / USB 调试 / 无线调试）
 - **历史记录**：20 列 CSV，按物理设备分组；未充到 100% 的记录标记「置信度低」、健康度标「参考」，仅保留在列表、不参与趋势曲线
 - **读取诊断**：逐项列出数据来源及每个内核节点的可读 / 部分受限 / 权限受限状态

@@ -49,7 +49,7 @@ SOURCE_LABEL = {
     "none": "不可用",
 }
 
-BRAND = "BatteryScope Ultra V4.1"
+BRAND = "BatteryScope Ultra V4.2"
 
 
 def _find_icon_path(icon_path: str | Path | None = None) -> Path | None:
@@ -740,7 +740,7 @@ def export_pdf(
     gauge_image=None,
     rating_image=None,
 ) -> Path:
-    """导出最新版高清单页 PDF 报告：与 PNG/当前 V4.1 版式同源。"""
+    """导出最新版高清单页 PDF 报告：与 PNG/当前 V4.2 版式同源。"""
     dest = Path(dest)
     img = _render_report_image(report, model_label, None, scale=3.0)
     if img.isNull() or img.width() <= 0 or img.height() <= 0:
@@ -1270,7 +1270,7 @@ def _render_report_image(
     icon_path: str | Path | None = None,
     scale: float = 2.5,
 ) -> QImage:
-    """Render the latest V4.1 overview-style long report; shared by PNG and PDF export."""
+    """Render the latest V4.2 overview-style long report; shared by PNG and PDF export."""
     ctx = _extract_report_ctx(report, model_label)
     report = ctx["report"]
     ico = _find_icon_path(icon_path)
@@ -2157,7 +2157,7 @@ def export_monitor_png(
     summary = monitor_session_summary(samples, interval_sec)
 
     ico = _find_icon_path(icon_path)
-    brand_title = f"BatteryScope {edition} V4.1".strip()
+    brand_title = f"BatteryScope {edition} V4.2".strip()
     is_ultra = edition.strip().lower() == "ultra"
     ed_color = "#0C8C68" if is_ultra else theme.ACCENT
 

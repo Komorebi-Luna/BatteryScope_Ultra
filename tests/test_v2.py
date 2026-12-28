@@ -287,7 +287,7 @@ class Desktop(unittest.TestCase):
 
     def test_small_screen_nav(self):
         w = self.win
-        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.1")
+        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.2")
         self.assertEqual(w.dash_scroll.horizontalScrollBar().maximum(),0)
         guide_titles = [label.text() for label in w.page_dash.findChildren(self.app.QLabel)]
         self.assertIn("USB 调试", guide_titles)
@@ -464,6 +464,107 @@ class Desktop(unittest.TestCase):
             self.assertIsNone(m.worker)
             self.assertTrue(m.combo_interval.isEnabled())
             self.assertEqual(len(m.samples),0)
+
+    def test_overview_refresh_runs_during_live_monitor(self):
+        w = self.win
+        w.demo = False
+        w.adb_exe, w.serial = "adb.exe", "FAKE1234"
+        w.devices = [{"state": "device", "serial": "FAKE1234", "model": "PJD110"}]
+        w._config = {"devices": {"PJD110": {"rated": 5260, "typical": 5400, "cells": 1}}}
+        record = charge.collect(FakeAdb())
+        m = w.page_mon
+        with patch.object(charge, "collect", return_value=record), \
+                patch.object(charge, "save_history"), \
+                patch.object(charge, "find_adb", return_value="adb.exe"), \
+                patch.object(charge, "scan_devices",
+                             return_value=([{"state": "device", "serial": "FAKE1234", "model": "PJD110"}], "")), \
+                patch.object(self.app.wireless, "active", return_value=False):
+            m.start()
+            self.assertTrue(m.worker is not None and m.worker.isRunning())
+            for _ in range(40):
+                _pump(self.qa, 30)
+                if m.samples:
+                    break
+            self.assertGreaterEqual(len(m.samples), 1)
+            worker, before = m.worker, len(m.samples)
+            # 实时监控运行期间点击概览「刷新设备」：不提示先停止监控，也不打断监控
+            w.scan_devices()
+            self.assertTrue(w._scanning)
+            for _ in range(120):
+                _pump(self.qa, 30)
+                if not w._scanning and not w._collecting and w.latest is not None:
+                    break
+            self.assertFalse(w._scanning)
+            self.assertFalse(w._collecting)
+            self.assertIsNotNone(w.latest)
+            self.assertIs(m.worker, worker)
+            self.assertTrue(worker.isRunning())
+            self.assertGreaterEqual(len(m.samples), before)
+            self.assertNotIn("请先停止实时监控", getattr(w._toast_banner, "_msg", ""))
+            # 直接点击「重新采集」同样与实时监控并行
+            w.latest = None
+            w.refresh()
+            for _ in range(80):
+                _pump(self.qa, 30)
+                if not w._collecting and w.latest is not None:
+                    break
+            self.assertIsNotNone(w.latest)
+            self.assertIs(m.worker, worker)
+            self.assertTrue(worker.isRunning())
+            m.stop()
+            for _ in range(40):
+                _pump(self.qa, 30)
+                if m.worker is None:
+                    break
+        self.assertIsNone(m.worker)
+
+    def test_monitor_switch_blocked_and_disconnect_stops_thread(self):
+        w = self.win
+        w.demo = False
+        w.adb_exe, w.serial = "adb.exe", "A"
+        w.devices = [{"state": "device", "serial": "A", "model": "PJD110"},
+                     {"state": "device", "serial": "B", "model": "PJD110"}]
+        w._config = {"devices": {"PJD110": {"rated": 5260, "typical": 5400, "cells": 1}}}
+        record = charge.collect(FakeAdb())
+
+        def fake_collect(adb, *args, **kwargs):
+            rep = copy.deepcopy(record)
+            rep["device"]["serial"] = adb.serial
+            return rep
+
+        m = w.page_mon
+        with patch.object(charge, "collect", side_effect=fake_collect), patch.object(charge, "save_history"):
+            m.start()
+            self.assertTrue(m.worker is not None and m.worker.isRunning())
+            for _ in range(40):
+                _pump(self.qa, 30)
+                if m.samples:
+                    break
+            worker = m.worker
+            w.device_select.clear()
+            w.device_select.addItem("A", "A")
+            w.device_select.addItem("B", "B")
+            w.device_select.setCurrentIndex(0)
+            # 监控中切换另一台手机仍然禁止
+            w.select_device(1)
+            self.assertEqual(w.serial, "A")
+            self.assertEqual(w.device_select.currentIndex(), 0)
+            self.assertIn("实时监控", w._toast_banner._msg)
+            # 刷新发现当前手机下线：自动停止监控线程，并切到在线设备
+            w._on_scanned([{"state": "device", "serial": "B", "model": "PJD110"}], "adb.exe")
+            self.assertEqual(w.serial, "B")
+            self.assertIs(m.worker, worker)
+            self.assertTrue(worker._stop_event.is_set())
+            for _ in range(60):
+                _pump(self.qa, 30)
+                if m.worker is None:
+                    break
+            self.assertIsNone(m.worker)
+            self.assertEqual(len(m.samples), 0)
+            for _ in range(40):
+                _pump(self.qa, 30)
+                if not w._collecting:
+                    break
 
     def test_reference_guide_and_single_capture_auto_confirm(self):
         w = self.win

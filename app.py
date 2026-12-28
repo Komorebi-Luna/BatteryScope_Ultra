@@ -2807,6 +2807,11 @@ class MonitorPage(QWidget):
         self.btn_toggle.setText("启动监控")
         self.hint.setText("连接设备后启动监控，每次会话最多保留最近 3600 个样本。")
 
+    def active(self) -> bool:
+        """实时监控线程仍在采集。已请求停止但尚未退出的线程不再视为冲突。"""
+        event = getattr(self.worker, "_stop_event", None)
+        return self.worker is not None and not (event is not None and event.is_set())
+
     def stop(self):
         if self.worker:
             self.worker.stop()
@@ -4269,7 +4274,7 @@ class WirelessDialog(GlassDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.1")
+        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.2")
         self.setFixedWidth(730)
         self.body.setContentsMargins(25, 19, 25, 19)
         self.body.setSpacing(9)
@@ -4987,7 +4992,7 @@ class MainWindow(QMainWindow):
         edition = text_label("ULTRA")
         edition.setStyleSheet("color:#087456;font:700 11px 'Segoe UI';letter-spacing:1.8px;")
         labels.addWidget(edition)
-        ver = text_label("V4.1", "VersionBadge")
+        ver = text_label("V4.2", "VersionBadge")
         ver.setStyleSheet("color:#5A46D6;background:rgba(142,109,247,0.18);border:1px solid rgba(124,92,240,0.48);border-radius:6px;font:700 12px 'Segoe UI';padding:0 7px;")
         labels.addWidget(ver)
         labels.addStretch()
@@ -5177,9 +5182,6 @@ class MainWindow(QMainWindow):
     def scan_devices(self):
         if self._busy():
             return
-        if self.page_mon.worker:
-            self.toast("请先停止实时监控再刷新设备。", True)
-            return
         if self.demo:
             self.demo = False
             self._config = charge.load_config()
@@ -5197,6 +5199,11 @@ class MainWindow(QMainWindow):
         self.worker_scan = DeviceScanWorker()
         self.worker_scan.done.connect(self._on_scanned)
         self.worker_scan.start()
+
+    def _stop_monitor_for_disconnect(self):
+        """刷新设备后发现当前手机已下线：先结束实时监控线程，再清理结果。"""
+        if self.page_mon.worker is not None:
+            self.page_mon.stop()
 
     def _clear_results(self):
         self.latest = None
@@ -5228,6 +5235,7 @@ class MainWindow(QMainWindow):
         target, self._wifi_target = self._wifi_target, ""
         if target and self.device_select.findData(target) < 0:
             # A disappearing target must never trigger collection from an unrelated phone.
+            self._stop_monitor_for_disconnect()
             self.serial = ""
             self.server_port = None
             self._clear_results()
@@ -5240,10 +5248,14 @@ class MainWindow(QMainWindow):
             self._set_footer_status("无线连接中断", theme.WARN)
             return
         if usable:
+            if self.page_mon.worker is not None and not any(d["serial"] == self.serial for d in usable):
+                # 正在监控的手机已不在线：先结束监控线程，避免继续使用旧设备或把结果写到别的设备。
+                self._stop_monitor_for_disconnect()
             idx = self.device_select.findData(target or self.serial)
             self.device_select.setCurrentIndex(max(0,idx))
             self.select_device(max(0,idx))
         else:
+            self._stop_monitor_for_disconnect()
             self.serial = ""
             self.server_port = None
             self._capacity_auto_prompted.clear()
@@ -5256,14 +5268,17 @@ class MainWindow(QMainWindow):
             self._refresh_page()
 
     def select_device(self, idx):
-        if self._busy() or self.page_mon.worker:
-            self.device_select.setCurrentIndex(self.device_select.findData(self.serial))
-            self.toast("请先完成采集或停止监控再切换。", True)
-            return
         serial = self.device_select.itemData(idx)
+        switching = serial != self.serial
+        monitoring = self.page_mon.active()
+        if self._busy() or (monitoring and switching):
+            self.device_select.setCurrentIndex(self.device_select.findData(self.serial))
+            self.toast("请先停止实时监控再切换设备。" if monitoring and switching
+                       else "请先完成采集或停止监控再切换。", True)
+            return
         if not serial:
             return
-        if serial != self.serial:
+        if switching:
             self._clear_results()
         self.serial = serial
         self.server_port = next((d.get("server_port") for d in self.devices if d["serial"] == serial and d["state"] == "device"), None)
@@ -5721,7 +5736,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("BatteryScope Ultra")
-    app.setApplicationVersion("4.1.0.0")
+    app.setApplicationVersion("4.2.0.0")
     font_ok = theme.load_fallback_font(resource_path("assets/BatteryScopeUI.ttf"), verify=check)
     icon_file = resource_path("assets/app.png")
     if icon_file.exists():
@@ -5744,7 +5759,7 @@ def main() -> int:
                  and win.page_measure.session.health is not None
                  and not win.page_measure.grab().isNull()
                  and font_ok and adb and charge.Adb(adb).run(["version"], timeout=10)[0] == 0
-                 and win.findChild(QLabel, "VersionBadge").text() == "V4.1"
+                 and win.findChild(QLabel, "VersionBadge").text() == "V4.2"
                  and not win.grab().isNull() and not app.windowIcon().isNull())
         wifi_check.close()
         licenses = win.page_set.license_dialog()
