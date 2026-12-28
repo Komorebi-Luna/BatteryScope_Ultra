@@ -287,7 +287,7 @@ class Desktop(unittest.TestCase):
 
     def test_small_screen_nav(self):
         w = self.win
-        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.0")
+        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.1")
         self.assertEqual(w.dash_scroll.horizontalScrollBar().maximum(),0)
         guide_titles = [label.text() for label in w.page_dash.findChildren(self.app.QLabel)]
         self.assertIn("USB 调试", guide_titles)
@@ -354,7 +354,11 @@ class Desktop(unittest.TestCase):
         _pump(self.qa, 60)
         self.assertEqual(w.stack.currentWidget().widget(), w.page_measure)
         self.assertEqual(w.stack.currentWidget().horizontalScrollBar().maximum(), 0)
-        self.assertAlmostEqual(w.page_measure.session.health, 4689 / 54)
+        self.assertAlmostEqual(w.page_measure.session.health, 86.80825763490928)
+        self.assertEqual(w.page_measure.session.quality, "双路吻合")
+        self.assertAlmostEqual(w.page_measure.session.disagreement, 3.1)
+        self.assertEqual(len(w.page_measure.curve.comparison), 721)
+        self.assertFalse(w.page_measure.save.isEnabled())
         with patch.object(charge, "collect") as collect:
             w.page_measure.run_or_stop()
             collect.assert_not_called()

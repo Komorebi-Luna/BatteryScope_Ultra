@@ -33,6 +33,7 @@ import unicodedata
 from collections import deque
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 import windows_runtime
 
@@ -1919,8 +1920,10 @@ def charge_sample(record, now):
     level, status = _level_status(raw, props, nodes, sources)
     counter = _counter_uah(raw, props, nodes, level, sources)
     current, sources["current_a"] = _battery_current(record, raw, props, nodes)
+    temp, sources["temp_c"] = _first_valid(_temperature_c, (
+        *_services(raw, props, "temperature"), *_nodes(nodes, "temp")))
     return {
-        "device": record.get("device") or {}, "ts": now, "sources": sources,
+        "device": record.get("device") or {}, "ts": now, "sources": sources, "temp_c": temp,
         "simulated": str(raw.get("updates stopped", "")).lower() in ("true", "1"),
         "level_pct": level, "status_code": status,
         "charge_counter_mah": counter / 1000 if counter is not None else None,
@@ -1929,119 +1932,300 @@ def charge_sample(record, now):
 
 
 class ChargeSession:
-    """一次连续充电。两条计量路径各自从起点累计，始终不拼接不同来源的增量。"""
+    """单次连续测容。电荷计和电流积分始终各自从起点计算，不拼接累计量。"""
 
     MIN_GAIN = 20
     MIN_SECONDS = 120
+    MIN_SAMPLES = 30
     MAX_GAP = 20
+    MAX_DURATION = 12 * 3600
+    COUNTER = "电量计差值"
+    CURRENT = "电流积分"
 
-    def __init__(self, basis, factor=1):
+    def __init__(self, basis, factor=1, *, target=100, basis_kind="典型"):
         if not 100 <= (_positive_finite(basis) or 0) <= 100000 or factor not in (1, 2):
             raise ValueError("请核对容量基准与电量计倍率")
+        if target not in (80, 90, 100) or basis_kind not in ("典型", "额定"):
+            raise ValueError("请核对测容目标和容量口径")
         self.basis = float(basis)
+        self.basis_kind = basis_kind
         self.factor = factor
+        self.target = target
+        self.run_id = os.urandom(12).hex()
         self.first = self.last = None
-        self.elapsed = self.gain = self.net = 0.0
-        self.capacity = self.health = None
-        self.method = ""
-        self.warning = ""
-        self.stop_reason = ""
+        self.elapsed = self.gain = self.net = self.max_gap = 0.0
+        self.peak_temp = self.capacity = self.health = None
+        self.counter_net = self.current_net = self.disagreement = None
+        self.method = self.warning = self.stop_reason = ""
+        self.quality = "待采样"
         self.complete = False
-        self._integral = 0.0
+        self._integral = self._absolute = 0.0
         self._direction = 0
         self._counter_ok = self._current_ok = True
-        self._independent = False
+        self._independent_levels = set()
+        self._last_change = None
         self._points = []
+        self._edges = []
+        self._fit_key = None
+        self.fit_count = 0
+        self.spread = None
 
-    def curve(self):
-        column = 1 if self.method == "电量计差值" else 2
-        return [(row[0], row[column] * self.factor) for row in self._points]
+    @property
+    def count(self):
+        return len(self._points)
+
+    @property
+    def eligible(self):
+        return (self.health is not None and not self.warning and self.gain >= 40
+                and self.elapsed >= 600 and (not self.stop_reason or self.complete))
+
+    def curve(self, method=None):
+        # Keep every original point for CSV. Thin only the visible line, preserving its end.
+        counter = (method or self.method) == self.COUNTER
+        step = max(1, math.ceil(self.count / 1500))
+        rows = self._points[:-1:step] + self._points[-1:]
+        return [(row[0], (row[5] if counter else row[6] * self._direction) * self.factor)
+                for row in rows]
+
+    def _observe(self, sample, prev, dt, step, counter, amps):
+        """累计有符号电流。先按瞬时方向预览，电量上涨后以整段净流向确定正负。"""
+        self._counter_ok &= counter is not None
+        self._current_ok &= amps is not None and abs(amps) <= 30 and not sample.get("current_estimated")
+        if prev:
+            src, old = sample.get("sources", {}), prev.get("sources", {})
+            self._counter_ok &= src.get("charge_counter_mah") == old.get("charge_counter_mah")
+            self._current_ok &= src.get("current_a") == old.get("current_a")
+            if self._current_ok:
+                old_amps = prev["current_a"]
+                self._integral += (amps + old_amps) * dt / 7.2
+                self._absolute += (abs(amps) + abs(old_amps)) * dt / 7.2
+            if self._counter_ok:
+                jump = (counter - prev["charge_counter_mah"]) * self.factor
+                self._counter_ok = -0.01 * self.basis <= jump <= self.basis * 0.03 + dt * 30 / 3.6
+                if step == 0 and jump >= 0.1:
+                    self._independent_levels.add(int(sample["level_pct"]))
+                    self._last_change = sample["level_pct"]
+        if self._current_ok:
+            if self.gain + step >= 2 and self._integral:
+                self._direction = 1 if self._integral > 0 else -1
+            elif not self._direction and abs(amps) >= 0.02:
+                self._direction = 1 if amps > 0 else -1
+
+    def _fit(self, use_counter):
+        """Median of long-span slopes between SOC crossings, ignoring partial endpoints."""
+        key = (len(self._edges), use_counter, self._direction, int(self.gain))
+        if self._fit_key == key:
+            return self._fit_value
+        self._fit_key = key
+        column = 1 if use_counter else 2
+        scale = 100 * self.factor * (1 if use_counter else self._direction)
+        span = max(10, int(self.gain) / 2)
+        slopes = []
+        for i, end in enumerate(self._edges):
+            for j in range(i):
+                start = self._edges[j]
+                ds = end[0] - start[0]
+                if ds < span:
+                    break
+                slopes.append((end[column] - start[column]) * scale / ds)
+        self.fit_count = len(slopes)
+        self._fit_value = self.spread = None
+        if len(slopes) >= 10:
+            slopes.sort()
+            self._fit_value = median(slopes)
+            if self._fit_value > 0:
+                k = len(slopes) // 10
+                self.spread = 100 * (slopes[-1-k] - slopes[k]) / self._fit_value
+        return self._fit_value
+
+    def _evaluate(self, use_counter, independent, current_valid):
+        self.capacity = self.health = None
+        self.quality = "采集中"
+        self.warning = ""
+        if self.gain < self.MIN_GAIN or self.elapsed < self.MIN_SECONDS or self.count < self.MIN_SAMPLES:
+            return
+        self.quality = "需复测"
+        capacity = self._fit(use_counter)
+        if use_counter and not independent:
+            self.warning = "电量计停滞或仅随百分比跳变，缺少连续电流，无法独立测容。"
+            return
+        if not use_counter and not current_valid:
+            self.warning = "电流过小或正负交替频繁，无法确认净充电方向。"
+            return
+        if self.disagreement is not None and self.disagreement >= 15:
+            self.warning = "电量计与电流积分相差过大，请核对电芯口径和电流单位后复测。"
+            return
+        if capacity is None:
+            self.warning = "有效的电量变化区间太少，请继续充电或换更长的区间复测。"
+            return
+        health = capacity / self.basis * 100
+        if not 20 <= health <= 120 or self.net <= 0:
+            self.warning = "估算超出合理范围，请核对容量基准、电芯口径和手机读数。"
+            return
+        endpoint_error = abs(self.net * 100 / self.gain / capacity - 1) * 100
+        if self.spread >= 20 or endpoint_error >= 15:
+            self.warning = "不同充电区间的结果波动过大，建议息屏后重新测量。"
+            return
+        self.capacity, self.health = capacity, health
+        if health > 105:
+            self.warning = "估算超过 105%，请核对基准和电芯口径后复测。"
+        elif self.peak_temp is not None and self.peak_temp >= 40:
+            self.warning = "测量期间温度偏高，请待手机冷却后复测。"
+        elif (self.disagreement or 0) >= 8 or self.spread >= 10 or endpoint_error >= 8:
+            self.warning = "不同区间或两路读数存在偏差，建议在相同条件下复测。"
+        elif self.max_gap > 10 and not use_counter:
+            self.warning = "电流采样间隔偏长，积分误差可能增大。"
+        elif not use_counter and "推定" in self.last.get("sources", {}).get("current_a", ""):
+            self.warning = "电流单位由系统读数推定，建议核实单位后复测。"
+        if self.warning:
+            self.quality = "仅供参考"
+        elif self.gain < 40 or self.elapsed < 600:
+            self.quality = "短区间"
+        else:
+            self.quality = "双路吻合" if self.disagreement is not None else "单路稳定"
 
     def add(self, sample):
         if self.stop_reason:
             return
-        level = to_number(sample.get("level_pct"))
-        ts = to_number(sample.get("ts"))
+        level, ts = to_number(sample.get("level_pct")), to_number(sample.get("ts"))
         status = sample.get("status_code")
+        temp = to_number(sample.get("temp_c"))
         if sample.get("simulated"):
             self.stop_reason = "手机正在模拟电池状态，请恢复真实读数后重测。"
             return
         if level is None or not 0 <= level <= 100 or ts is None:
             self.stop_reason = "电量或采样时间缺失，请检查设备连接。"
             return
+        if temp is not None and temp >= 45:
+            self.peak_temp = temp
+            self.stop_reason = f"电池温度 {temp:g} °C，已停止测容。请检查手机并及时断开充电器。"
+            self.capacity = self.health = None
+            self.quality = "温度过高"
+            self.warning = ""
+            return
         prev = self.last
         full = status == 5 or level == 100
         if status != 2 and not (prev and status == 5):
             self.stop_reason = "手机未在充电，请连接电源后重新开始。"
             return
-        if not prev and (full or level > 100 - self.MIN_GAIN):
-            self.stop_reason = "剩余充电区间不足，请在电量较低时开始，建议从 20% 左右充起。"
+        if not prev and (full or self.target - level < self.MIN_GAIN):
+            self.stop_reason = f"当前电量到 {self.target}% 不足 {self.MIN_GAIN} 个百分点，请调整目标或改日从低电量开始。"
             return
-
-        counter = _positive_finite(sample.get("charge_counter_mah"))
-        amps = to_number(sample.get("current_a"))
-        self._counter_ok &= counter is not None
-        self._current_ok &= amps is not None and abs(amps) <= 30 and not sample.get("current_estimated")
-        if self._current_ok and not self._direction and abs(amps) >= 0.02:
-            # 部分 ROM 充电为负。固定本轮极性，让反向电流扣减净充入量。
-            self._direction = 1 if amps > 0 else -1
+        dt = step = 0.0
         if prev:
             dt = ts - prev["ts"]
             if dt <= 0 or dt > self.MAX_GAP:
                 self.stop_reason = "采样中断或电脑休眠，已保留中断前的数据，请重新测试。"
                 return
+            if ts - self.first["ts"] > self.MAX_DURATION:
+                self.stop_reason = "单次测容已达 12 小时上限，请检查充电状态。"
+                return
             if sample.get("device") != prev.get("device"):
                 self.stop_reason = "设备信息发生变化，请重新连接后测试。"
                 return
             src, old = sample.get("sources", {}), prev.get("sources", {})
-            step = level - prev["level_pct"]
+            step = round(level - prev["level_pct"], 1)
             if step < 0 or step > 3 or src.get("level_pct") != old.get("level_pct"):
                 self.stop_reason = "电量回落、跳变或来源改变，请保持稳定充电后重测。"
                 return
-            self._counter_ok &= src.get("charge_counter_mah") == old.get("charge_counter_mah")
-            self._current_ok &= src.get("current_a") == old.get("current_a")
-            if self._current_ok:
-                self._integral += (amps + prev["current_a"]) * 0.5 * dt / 3.6
-            if self._counter_ok:
-                jump = (counter - prev["charge_counter_mah"]) * self.factor
-                self._counter_ok = -0.01 * self.basis <= jump <= self.basis * 0.03 + dt * 30 / 3.6
-                if step == 0 and abs(jump) >= 0.1:
-                    self._independent = True
+
+        counter = _positive_finite(sample.get("charge_counter_mah"))
+        amps = to_number(sample.get("current_a"))
+        sample = dict(sample, ts=ts, level_pct=level, current_a=amps, charge_counter_mah=counter)
+        self._observe(sample, prev, dt, step, counter, amps)
         if not self._counter_ok and not self._current_ok:
             self.stop_reason = "未取得连续有效的电量计或电池电流，无法测容。请在读取诊断中检查权限。"
             return
         if not prev:
             self.first = sample
         self.last = sample
+        self.max_gap = max(self.max_gap, dt)
+        if temp is not None:
+            self.peak_temp = temp if self.peak_temp is None else max(self.peak_temp, temp)
         self.elapsed = ts - self.first["ts"]
         self.gain = round(level - self.first["level_pct"], 1)
         delta = counter - self.first["charge_counter_mah"] if self._counter_ok else 0.0
-        integral = self._integral * self._direction
-        if len(self._points) >= 4096:
-            self._points = self._points[::2]
-        self._points.append((self.elapsed, delta, integral))
-
-        # 计数器可能恒定，或只是系统用百分比乘以标称容量生成的占位数。
-        coupled = self.gain >= 3 and not self._independent
-        use_counter = self._counter_ok and not (coupled and self._current_ok and integral > 0)
-        self.method = "电量计差值" if use_counter else "电流积分"
-        self.net = (delta if use_counter else integral) * self.factor
-        self.warning = ""
-        self.capacity = self.health = None
-        if self.gain >= self.MIN_GAIN and self.elapsed >= self.MIN_SECONDS:
-            capacity = self.net * 100 / self.gain
-            health = capacity / self.basis * 100
-            if not 20 <= health <= 120:
-                self.warning = "结果超出合理范围，请核对容量基准、电芯口径和手机读数。"
-            elif use_counter and coupled:
-                self.warning = "电量计仅随百分比变化，无法确认独立计量，暂不估算健康度。"
-            else:
-                self.capacity, self.health = capacity, health
-                if health > 105:
-                    self.warning = "估算超过 105%，请核对基准和电芯口径后复测。"
-        if full:
+        if 0 < step <= 1 and level < 100:
+            # 取跳字前后两次采样的中点。高分辨率电量每约 1 个百分点保留一个锚点。
+            middle = level - step/2
+            if not self._edges or middle >= self._edges[-1][0] + 0.99:
+                last = self._points[-1]
+                self._edges.append((middle, (last[5]+delta)/2, (last[6]+self._integral)/2))
+        self._points.append((self.elapsed, level, temp, counter, amps, delta, self._integral,
+                             self._counter_ok, self._current_ok))
+        self.counter_net = delta * self.factor if self._counter_ok else None
+        self.current_net = self._integral * self._direction * self.factor if self._current_ok else None
+        independent = (len(self._independent_levels) >= 3 and level - self._last_change <= 4)
+        current_valid = (self._current_ok and self.current_net > 0
+                         and abs(self._integral) >= 0.6 * self._absolute)
+        use_counter = self._counter_ok and (independent or self.gain < 4 or not current_valid)
+        self.method = self.COUNTER if use_counter else self.CURRENT
+        self.net = self.counter_net if use_counter else self.current_net
+        self.disagreement = None
+        if independent and self._counter_ok and current_valid and self.counter_net > 0 and self.gain >= 5:
+            self.disagreement = abs(self.counter_net - self.current_net) / max(self.counter_net, self.current_net) * 100
+        self._evaluate(use_counter, independent, current_valid)
+        if full or level >= self.target:
             self.complete = True
-            self.stop_reason = "手机已报满电，已自动结束测容。"
+            self.stop_reason = "手机已报满电，测容结束。" if full else f"已达到 {self.target}% 目标，测容结束。"
+
+    def export_csv(self, path, *, demo=False, interrupted=False):
+        """Export one run, excluding device identifiers and wall-clock timestamps."""
+        dest = Path(path)
+        if not self.count or dest.suffix.lower() != ".csv":
+            raise ValueError("请先采样并选择 CSV 文件。")
+        if dest.resolve() == HISTORY_CSV.resolve() or (dest.exists() and HISTORY_CSV.exists()
+                                                      and dest.samefile(HISTORY_CSV)):
+            raise ValueError("不能覆盖概览历史文件，请另选文件。")
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["数据类型", "时间_s", "电量_pct", "温度_C", "计量值_mAh", "电流_A",
+                         "电量计累计_mAh", "电流积分累计_mAh", "本轮采用", "倍率", "基准口径", "基准_mAh",
+                         "目标_pct", "本轮状态", "本轮区间数", "本轮双路差异_pct", "本轮估算容量_mAh",
+                         "本轮估算健康度_pct", "提示"])
+        label = "演示" if demo else "实测"
+        status = "中断前数据" if interrupted or (self.stop_reason and not self.complete) else self.quality
+        for elapsed, level, temp, counter, amps, delta, integral, has_counter, has_current in self._points:
+            writer.writerow([label, round(elapsed, 3), level, temp, counter, amps,
+                             round(delta * self.factor, 4) if has_counter else None,
+                             round(integral * self._direction * self.factor, 4) if has_current else None,
+                             self.method, self.factor, self.basis_kind, self.basis, self.target, status,
+                             self.fit_count, round(self.disagreement, 2) if self.disagreement is not None else None,
+                             round(self.capacity, 1) if self.capacity else None,
+                             round(self.health, 2) if self.health else None, self.stop_reason + self.warning])
+        _write_text_atomic(dest, out.getvalue(), encoding="utf-8-sig")
+
+
+def measurement_results(session, *, save=False):
+    """Explicit opt-in. Retain the last five comparable summaries, never raw samples."""
+    if not session.first:
+        return []
+    dev = session.first.get("device") or {}
+    identity = device_identity(dev.get("model"), dev.get("history_serial") or dev.get("serial"))
+    if not identity:
+        if save:
+            raise ValueError("缺少设备标识，无法保存复测。")
+        return []
+    key = f"{identity['id']}/{session.basis_kind}/{session.basis}/{session.factor}/{session.method}"
+    name = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+    path = DATA_DIR / "measurements" / (name + ".json")
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        rows = []
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("id"), str)
+        and 20 <= (to_number(row.get("health")) or 0) <= 120
+        and isinstance(row.get("date"), str) for row in rows
+    ):
+        raise ValueError("复测文件格式异常，请检查本地数据。")
+    if save and not any(row["id"] == session.run_id for row in rows):
+        if not session.eligible:
+            raise ValueError("仅保存无异常、持续至少 10 分钟且电量上升至少 40 个百分点的结果。")
+        rows.append({"id": session.run_id, "date": datetime.now().strftime("%Y-%m-%d"),
+                     "health": round(session.health, 3), "gain": session.gain})
+        _write_text_atomic(path, json.dumps(rows[-5:], ensure_ascii=False, indent=2))
+    return rows[-5:]
 
 
 def derive(

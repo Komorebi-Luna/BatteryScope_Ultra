@@ -87,7 +87,7 @@ if native:
 pyz = PYZ(a.pure)
 
 _exe_kwargs = dict(
-    name="BatteryScope_Ultra_V4.0",
+    name="BatteryScope_Ultra_V4.1",
     version=str(ROOT / "scripts" / "version.txt"),
     debug=False,
     bootloader_ignore_signals=False,
@@ -115,7 +115,7 @@ if os.getenv("BATTERYSCOPE_ONEDIR") == "1":
         strip=False,
         upx=False,
         upx_exclude=[],
-        name="BatteryScope_Ultra_V4.0",
+        name="BatteryScope_Ultra_V4.1",
     )
 else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], **_exe_kwargs)

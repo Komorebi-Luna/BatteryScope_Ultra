@@ -23,6 +23,7 @@ from collections import deque
 from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
+from statistics import median
 
 BASE = Path(__file__).resolve().parent
 if str(BASE) not in sys.path:
@@ -3039,10 +3040,16 @@ class MeasurePage(QWidget):
         self.session = None
         self.stopping = False
         self.error = ""
+        self.records = []
+        self._record_key = None
         root = page_layout(self)
-        head = heading(root, "充电测容", "用一段充电过程估算电池健康度，适用于无法直接读取健康度的手机。")
+        root.setSpacing(10)
+        head = heading(root, "充电测容", "按多个充电区间估算健康度，建议从 20% 充至 80%。")
         self.status = Pill("待开始", theme.MUT, height=30)
         head.addWidget(self.status)
+        self.export = button("导出明细", "export", self.export_csv, height=36)
+        self.export.setToolTip("导出本轮充电数据为 CSV，不包含设备标识")
+        head.addWidget(self.export)
         self.toggle = button("开始测容", "bolt", self.run_or_stop, True, 38)
         head.addWidget(self.toggle)
         root.addWidget(make_rule())
@@ -3096,6 +3103,7 @@ class MeasurePage(QWidget):
         line.setContentsMargins(16, 9, 12, 10)
         line.addWidget(IconBadge("scale", theme.ACCENT, 22))
         self.basis = text_label("", "Dim")
+        self.basis.setWordWrap(True)
         line.addWidget(self.basis)
         line.addStretch()
         self.factor = LiquidComboBox()
@@ -3104,10 +3112,19 @@ class MeasurePage(QWidget):
         self.factor.setFixedSize(140, 34)
         self.factor.setToolTip("仅当确认双电芯手机的电量计或电流只上报单芯口径时选 ×2，影响下一次测容。")
         line.addWidget(self.factor)
+        self.target = LiquidComboBox()
+        for pct in (80, 90, 100):
+            self.target.addItem(f"测至 {pct}%", pct)
+        self.target.setCurrentIndex(2)
+        self.target.setFixedSize(116, 34)
+        self.target.setToolTip("选择自动结束测容的电量。软件只停止采样，手机会继续充电。")
+        line.addWidget(self.target)
         self.edit = button("设置基准", "settings", win.edit_capacity, height=34)
         line.addWidget(self.edit)
         root.addWidget(controls)
 
+        lower = QHBoxLayout()
+        lower.setSpacing(10)
         card = make_card(hi=True)
         chart_layout = QVBoxLayout(card)
         chart_layout.setContentsMargins(18, 15, 18, 13)
@@ -3115,12 +3132,48 @@ class MeasurePage(QWidget):
         chart_layout.addLayout(make_section_header("累计净充入量  ·  mAh", "monitor", theme.GOOD, self.source))
         self.curve = charts.ChargeCurve()
         chart_layout.addWidget(self.curve, 1)
-        root.addWidget(card, 1)
+        self.legend = text_label("", "Dim")
+        self.legend.setAlignment(Qt.AlignCenter)
+        self.legend.setStyleSheet("font-size:11px;color:#576087;")
+        chart_layout.addWidget(self.legend)
+        lower.addWidget(card, 1)
+        panel = make_card(hi=True)
+        panel.setFixedWidth(267)
+        metrics = QVBoxLayout(panel)
+        metrics.setContentsMargins(17, 14, 17, 14)
+        metrics.setSpacing(7)
+        self.quality = Pill("待采样", theme.MUT, height=25)
+        metrics.addLayout(make_section_header("测量质量", "shield", theme.ACCENT, self.quality))
+        metrics.addWidget(make_rule())
+        self.stats = []
+        for title, tip in (
+            ("有效采样", "连续有效的样本数，至少需要 30 个样本"),
+            ("估算区间", "从电量变化的中点构造长区间，采用各区间折算容量的中位数"),
+            ("双路差异", "电量计净增量与电流积分的差值除以两者中较大者。差异达到 15% 时不出结果"),
+            ("峰值温度", "40 °C 起标为参考。45 °C 起停止测容，无法控制手机充电"),
+            ("复测中位数", "同设备、同容量基准及口径、同倍率和计量方式。至少 3 次，最多计算最近 5 次"),
+        ):
+            row = QHBoxLayout()
+            key = text_label(title, "Muted")
+            key.setToolTip(tip)
+            value = text_label("—")
+            value.setStyleSheet("color:#253559;font-size:13px;font-weight:600;")
+            row.addWidget(key)
+            row.addStretch()
+            row.addWidget(value)
+            self.stats.append(value)
+            metrics.addLayout(row, 1)
+        metrics.addWidget(make_rule())
+        self.save = button("计入复测", "check", self.save_result, height=33)
+        self.save.setToolTip("结束后手动保存。电量需上升至少 40 个百分点、持续 10 分钟且无异常。只保存本机摘要。")
+        metrics.addWidget(self.save)
+        lower.addWidget(panel)
+        root.addLayout(lower, 1)
         guide = make_card(radius=16)
         foot = QHBoxLayout(guide)
         foot.setContentsMargins(15, 10, 15, 11)
         foot.addWidget(IconBadge("info", theme.ACCENT, 22))
-        note = text_label("建议从 20% 充到 80%，尽量息屏并保持电脑唤醒。估算仅供参考，不参与概览评级和历史趋势。", "Dim")
+        note = text_label("测容时请保持电脑唤醒。达到目标只会停止采样，手机仍会充电。结果仅供参考，不参与概览评级。", "Dim")
         note.setWordWrap(True)
         foot.addWidget(note, 1)
         root.addWidget(guide)
@@ -3128,17 +3181,50 @@ class MeasurePage(QWidget):
     def reset(self):
         self.session = None
         self.error = ""
+        self.records = []
+        self._record_key = None
+        self.target.setCurrentIndex(2)
         self.factor.setCurrentIndex(0)
         self.refresh()
 
     def populate_demo(self):
+        self.error = ""
+        self.records = []
         self.session = charge.ChargeSession(5400)
         for i in range(721):
             t = i / 720
             progress = 1.32*t - 0.32*t*t + 0.009*math.sin(t*math.tau*3)
             self.session.add({"ts": i*3, "level_pct": round(20 + 60*progress), "status_code": 2,
-                              "charge_counter_mah": 940 + 2813.4*progress})
+                              "charge_counter_mah": 940 + 2813.4*progress,
+                              "temp_c": round(29.4 + 6.8*math.sin(2.4*t), 1),
+                              "current_a": 4.689 * (1.32 - 0.64*t + 0.17*math.cos(t*math.tau*3)) * 0.969})
         self.refresh()
+
+    def export_csv(self):
+        session = self.session
+        if self.worker or not session or not session.count:
+            return
+        filename = f"充电测容_{datetime.now():%Y%m%d_%H%M%S}.csv"
+        dest, _ = QFileDialog.getSaveFileName(self, "导出本轮采样明细", filename, "CSV 文件 (*.csv)")
+        if dest:
+            try:
+                if not dest.lower().endswith(".csv"):
+                    dest += ".csv"
+                session.export_csv(dest, demo=self.win.demo, interrupted=bool(self.error))
+                self.win.toast("已导出本轮采样明细。")
+            except (ValueError, OSError) as exc:
+                self.win.toast(f"导出失败：{exc}", True)
+
+    def save_result(self):
+        s = self.session
+        if self.win.demo or self.worker or self.error or not s or not s.eligible:
+            return
+        try:
+            self.records = charge.measurement_results(s, save=True)
+            self.refresh()
+            self.win.toast("复测摘要已保存在本机。")
+        except (OSError, ValueError) as exc:
+            self.win.toast(f"保存失败：{exc}", True)
 
     def run_or_stop(self):
         if self.worker:
@@ -3159,7 +3245,11 @@ class MeasurePage(QWidget):
             w.edit_capacity()
             return
         self.error = ""
-        self.session = charge.ChargeSession(basis, self.factor.currentData() if w.cells_setting() == 2 else 1)
+        self.records = []
+        self._record_key = None
+        self.session = charge.ChargeSession(basis, self.factor.currentData() if w.cells_setting() == 2 else 1,
+                                            target=self.target.currentData(),
+                                            basis_kind="典型" if typical else "额定")
         self.worker = MonitorWorker(w.adb_exe, w.serial, 3, rated, typical, model,
                                     server_port=w.server_port, measurement=True)
         self.worker.sample.connect(self.on_sample)
@@ -3209,10 +3299,13 @@ class MeasurePage(QWidget):
         basis = charge.to_number(typical or rated)
         label = "典型" if typical else "额定"
         channel = "演示" if w.demo else "无线调试" if wireless.is_wifi(w.serial) else "USB 调试"
-        self.basis.setText((channel + "    ·    " if ready else "") +
-                           (f"{label}容量   {basis:g} mAh" if basis else "尚未设置容量基准"))
+        self.basis.setText((channel + "  ·  " if ready else "") +
+                           (f"{label} {basis:g} mAh" if basis else "尚未设置容量基准"))
         self.factor.setVisible(w.cells_setting() == 2)
         self.factor.setEnabled(not running)
+        self.target.setEnabled(not running)
+        self.target.setVisible(not w.demo)
+        self.export.setEnabled(not running and bool(s and s.count))
         self.edit.setVisible(not w.demo)
         self.edit.setEnabled(ready and not w._busy())
         self.toggle.setVisible(not w.demo)
@@ -3239,7 +3332,8 @@ class MeasurePage(QWidget):
             self.status.set("待开始" if ready else "待连接", theme.MUT)
 
         health = s.health if s else None
-        self.dial.set_value(health, "估算健康度", label + "容量口径" if health is not None else "等待有效区间",
+        self.dial.set_value(health, "估算健康度", label + "容量口径" if health is not None
+                            else "建议复测" if s and (s.warning or interrupted) else "等待有效区间",
                             animated=False, muted=health is None)
         minutes, seconds = divmod(int(s.elapsed if s else 0), 60)
         duration = f"{minutes//60:02d}:{minutes%60:02d}:{seconds:02d}"
@@ -3252,19 +3346,27 @@ class MeasurePage(QWidget):
         self.end_level.setText(f'当前   {s.last["level_pct"]:g}%' if measured else "当前   —")
         self.gain.setText(f"+{s.gain:g} 个百分点" if measured else "充电区间")
         self.curve.points = s.curve() if measured else []
+        self.curve.comparison = []
+        if measured and s.disagreement is not None:
+            self.curve.comparison = s.curve(s.CURRENT)
+        self.legend.setText("实线  电量计    ·    虚线  电流积分" if self.curve.comparison
+                            else "时间（分:秒）" if measured else "")
         self.curve.update()
+        self._refresh_quality(s, measured, interrupted)
         self.source.set((s.method + f"  ×{s.factor}") if measured else "自动选择", theme.GOOD)
         if measured:
             key = "current_a" if s.method == "电流积分" else "charge_counter_mah"
             self.source.setToolTip(s.last.get("sources", {}).get(key, ""))
         else:
             self.source.setToolTip("优先使用电量计差值，缺失时尝试对电池电流积分。")
-        hint = "用 USB 连接电脑充电，或开启无线调试并接上充电器。电量上升至少 20 个百分点、持续至少 2 分钟后显示估算。"
+        hint = "通过 USB 充电，或用无线调试并另接充电器。至少充入 20 个百分点，持续 2 分钟并采集 30 次。"
         if s:
             if s.warning:
                 hint = s.warning
             elif health is not None:
-                hint = f"净充入 {s.net:.1f} mAh ÷ 电量增幅 {s.gain:g}% ≈ 满充 {s.capacity:.0f} mAh。"
+                hint = f"按 {s.fit_count} 个重叠区间的容量中位数估算，满充约 {s.capacity:.0f} mAh。"
+                if s.quality == "短区间":
+                    hint += "复测汇总需上升 40 个百分点且持续 10 分钟。"
             elif running and not measured:
                 hint = "正在检查充电状态和电量计，请保持连接。"
             else:
@@ -3273,13 +3375,55 @@ class MeasurePage(QWidget):
                     pending.append(f"电量再升 {s.MIN_GAIN-s.gain:g} 个百分点")
                 if s.elapsed < s.MIN_SECONDS:
                     pending.append(f"继续采样 {math.ceil(s.MIN_SECONDS-s.elapsed)} 秒")
+                if s.count < s.MIN_SAMPLES:
+                    pending.append(f"再采样 {s.MIN_SAMPLES-s.count} 次")
                 hint = "，".join(pending) + "后显示估算。"
                 if not running or reason:
                     hint = "有效充电区间不足，未生成估算。"
         if reason:
-            hint = reason + (" " + hint if measured else "")
+            hint = reason + (" " + hint if measured and s.quality != "温度过高" else "")
         self.hint.setText(hint)
         self.hint.setStyleSheet("color:" + (theme.WARN_DEEP if interrupted or (s and s.warning) else theme.MUT))
+
+
+    def _refresh_quality(self, s, measured, interrupted):
+        running = self.worker is not None
+        grade = s.quality if s else "待采样"
+        if interrupted and measured and grade != "温度过高":
+            grade = "中断前数据"
+        elif not running and grade == "采集中":
+            grade = "区间不足"
+        positive = grade in ("双路吻合", "单路稳定")
+        color = theme.GOOD if positive else theme.WARN_DEEP if interrupted or (s and s.warning) else theme.ACCENT
+        self.quality.set(grade, color)
+        self.stats[0].setText(f"{s.count:,} 次" if measured else "—")
+        self.stats[0].setToolTip(f"最长间隔 {s.max_gap:.1f} 秒" if measured else "")
+        self.stats[1].setText(f"{s.fit_count} 个" if measured and s.fit_count else "—")
+        self.stats[1].setToolTip(f"中间 80% 的区间容量跨度占中位数的 {s.spread:.1f}%"
+                                 if measured and s.spread is not None else "")
+        self.stats[2].setText(f"{s.disagreement:.1f}%" if measured and s.disagreement is not None else "—")
+        self.stats[2].setToolTip(f"电量计 {s.counter_net:.1f} mAh，电流积分 {s.current_net:.1f} mAh"
+                                 if measured and s.disagreement is not None else "尚无两路可比数据")
+        self.stats[3].setText(f"{s.peak_temp:.1f} °C" if s and s.peak_temp is not None else "—")
+        self.stats[3].setStyleSheet("font-weight:600;color:" + (
+            theme.WARN_DEEP if s and (s.peak_temp or 0) >= 40 else "#253559"))
+        if measured and not self.win.demo and self._record_key != (s.run_id, s.method):
+            self._record_key = (s.run_id, s.method)
+            try:
+                self.records = charge.measurement_results(s)
+            except (ValueError, OSError):
+                self.records = []
+                self.win.toast("本机复测记录无法读取，请检查数据目录。", True)
+        n = len(self.records)
+        value = f"{n} / 3 次" if measured else "—"
+        if n >= 3:
+            value = f"{median(float(r['health']) for r in self.records):.1f}% · {n} 次"
+        self.stats[4].setText(value)
+        self.stats[4].setToolTip("\n".join(f"{r['date']}    {float(r['health']):.1f}%" for r in self.records)
+                                 or "至少计入 3 次同条件的测量后显示中位数")
+        saved = bool(s and any(r["id"] == s.run_id for r in self.records))
+        self.save.setText("已计入复测" if saved else "计入复测")
+        self.save.setEnabled(bool(not running and not self.win.demo and not self.error and s and s.eligible and not saved))
 
 
 class SettingsPage(QWidget):
@@ -4125,7 +4269,7 @@ class WirelessDialog(GlassDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.0")
+        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.1")
         self.setFixedWidth(730)
         self.body.setContentsMargins(25, 19, 25, 19)
         self.body.setSpacing(9)
@@ -4843,7 +4987,7 @@ class MainWindow(QMainWindow):
         edition = text_label("ULTRA")
         edition.setStyleSheet("color:#087456;font:700 11px 'Segoe UI';letter-spacing:1.8px;")
         labels.addWidget(edition)
-        ver = text_label("V4.0", "VersionBadge")
+        ver = text_label("V4.1", "VersionBadge")
         ver.setStyleSheet("color:#5A46D6;background:rgba(142,109,247,0.18);border:1px solid rgba(124,92,240,0.48);border-radius:6px;font:700 12px 'Segoe UI';padding:0 7px;")
         labels.addWidget(ver)
         labels.addStretch()
@@ -5577,7 +5721,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("BatteryScope Ultra")
-    app.setApplicationVersion("4.0.0.0")
+    app.setApplicationVersion("4.1.0.0")
     font_ok = theme.load_fallback_font(resource_path("assets/BatteryScopeUI.ttf"), verify=check)
     icon_file = resource_path("assets/app.png")
     if icon_file.exists():
@@ -5600,7 +5744,7 @@ def main() -> int:
                  and win.page_measure.session.health is not None
                  and not win.page_measure.grab().isNull()
                  and font_ok and adb and charge.Adb(adb).run(["version"], timeout=10)[0] == 0
-                 and win.findChild(QLabel, "VersionBadge").text() == "V4.0"
+                 and win.findChild(QLabel, "VersionBadge").text() == "V4.1"
                  and not win.grab().isNull() and not app.windowIcon().isNull())
         wifi_check.close()
         licenses = win.page_set.license_dialog()
@@ -5612,7 +5756,9 @@ def main() -> int:
                 root = Path(directory)
                 pdf = report_mod.export_pdf(root / "sample.pdf", win.latest, [], None, "一加 12")
                 png = report_mod.export_png(root / "sample.png", win.latest, "一加 12", scale=1.0)
-                valid = pdf.stat().st_size > 10000 and not QImage(str(png)).isNull()
+                win.page_measure.session.export_csv(root / "demo.csv", demo=True)
+                valid = (pdf.stat().st_size > 10000 and not QImage(str(png)).isNull()
+                         and (root / "demo.csv").stat().st_size > 1000)
         win.close()
         return 0 if valid else 2
     win.show()

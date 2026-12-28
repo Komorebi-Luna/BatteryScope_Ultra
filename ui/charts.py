@@ -71,6 +71,7 @@ class ChargeCurve(QWidget):
     def __init__(self):
         super().__init__()
         self.points = []
+        self.comparison = []
         self.setMinimumHeight(145)
 
     def paintEvent(self, event):
@@ -85,7 +86,7 @@ class ChargeCurve(QWidget):
             p.end()
             return
         elapsed = self.points[-1][0]
-        values = [v for _, v in self.points]
+        values = [v for _, v in self.points + self.comparison]
         low, high = min(0, min(values)), max(1, max(values))
         ticks = _nice_ticks(low, high, 4)
         if ticks[-1] < high:
@@ -122,6 +123,17 @@ class ChargeCurve(QWidget):
         stroke.setColorAt(1, QColor("#029574"))
         p.setPen(QPen(QBrush(stroke), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawPath(path)
+        if self.comparison:
+            other = QPainterPath()
+            for i, (t, v) in enumerate(self.comparison):
+                pt = QPointF(box.left() + box.width()*t/elapsed, y_at(v))
+                if i:
+                    other.lineTo(pt)
+                else:
+                    other.moveTo(pt)
+            p.setPen(QPen(QColor("#8C65D7"), 1.8, Qt.DashLine, Qt.RoundCap))
+            p.drawPath(other)
+            p.setPen(QPen(QColor("#029574"), 3))
         p.setBrush(Qt.white)
         p.drawEllipse(path.currentPosition(), 5, 5)
         p.end()
