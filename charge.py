@@ -241,7 +241,7 @@ _OPLUS_FIELDS_SH = " ".join(OPLUS_FIELDS)
 _LIGHT_SYSFS_FIELDS_SH = " ".join((
     "charge_full", "charge_full_design", "capacity", "voltage_now",
     "current_now", "temp", "status", "health", "charge_counter",
-    "battery_fcc", "batt_fcc", "current_avg", "type",
+    "battery_fcc", "batt_fcc", "battery_rm", "current_avg", "type",
     *_NODE_UNITS,
 ))
 
@@ -1297,12 +1297,14 @@ def _collect_legacy_core(adb: Adb, record: dict) -> dict[str, str]:
     return props
 
 
-def collect(adb: Adb, light: bool = False) -> dict:
+def collect(adb: Adb, light: bool = False, *, measurement: bool = False) -> dict:
     """采集一次完整快照（Ultra：单次批量 shell + 静态元数据缓存 + 并发慢探针）。
 
     light=True 时跳过广播遍历、SOH 深度探测与 batterystats 统计，并复用静态设备元数据与
     活跃 sysfs 目录提示，将每秒实时监控的 ADB 子进程开销从 15–22 次降至 1 次。
     """
+    if measurement:
+        light = True
     record: dict = {
         "collected_at": datetime.now().isoformat(timespec="seconds"),
         "errors": [],
@@ -1479,6 +1481,8 @@ def collect(adb: Adb, light: bool = False) -> dict:
         if results.get("stats"):
             record["batterystats"]["capacity_text"] = results["stats"]
 
+    if measurement:
+        return charge_sample(record, time.monotonic())
     reading = derive(record)
     if not any(reading.get(k) is not None for k in (
         "level_pct", "current_a", "temp_c", "voltage_v", "charge_full_mah",
@@ -1886,6 +1890,160 @@ def _code(raw, names):
     return names.get(str(raw).strip().lower().replace("_", " "))
 
 
+def _level_status(raw, props, sysfs, sources):
+    scale = _positive_finite(raw.get("scale")) or 100
+    level_pct, sources["level_pct"] = _first_valid(lambda x: x, (
+        ("系统框架", _percent(raw.get("level"), scale)),
+        ("电池属性", _percent(props.get("level"), _positive_finite(props.get("scale")) or 100)),
+        ("健康服务", _percent(props["_hal"].get("level"))),
+        *((key, _percent(v)) for key, v in _nodes(sysfs, "capacity")),
+    ))
+    status_code, sources["status_code"] = _first_valid(
+        lambda x: _code(x, _STATUS_CODES), (*_services(raw, props, "status"), *_nodes(sysfs, "status")))
+    return level_pct, status_code
+
+
+def _counter_uah(raw, props, sysfs, level_pct, sources):
+    counter_ua, sources["charge_counter_mah"] = _first_valid(
+        lambda x: normalize_counter(x, level_pct),
+        (*_services(raw, props, "charge counter"), *_nodes(sysfs, "charge_counter", "battery_rm")))
+    return counter_ua
+
+
+def charge_sample(record, now):
+    """测容专用快照。保留原始电荷量精度，不经过 FCC 一致性筛选或均流反推。"""
+    raw = record.get("battery_raw") or {}
+    props = _properties(record)
+    nodes = _battery_nodes(record.get("sysfs") or {})
+    sources = {}
+    level, status = _level_status(raw, props, nodes, sources)
+    counter = _counter_uah(raw, props, nodes, level, sources)
+    current, sources["current_a"] = _battery_current(record, raw, props, nodes)
+    return {
+        "device": record.get("device") or {}, "ts": now, "sources": sources,
+        "simulated": str(raw.get("updates stopped", "")).lower() in ("true", "1"),
+        "level_pct": level, "status_code": status,
+        "charge_counter_mah": counter / 1000 if counter is not None else None,
+        "current_a": current / 1_000_000 if current is not None else None,
+    }
+
+
+class ChargeSession:
+    """一次连续充电。两条计量路径各自从起点累计，始终不拼接不同来源的增量。"""
+
+    MIN_GAIN = 20
+    MIN_SECONDS = 120
+    MAX_GAP = 20
+
+    def __init__(self, basis, factor=1):
+        if not 100 <= (_positive_finite(basis) or 0) <= 100000 or factor not in (1, 2):
+            raise ValueError("请核对容量基准与电量计倍率")
+        self.basis = float(basis)
+        self.factor = factor
+        self.first = self.last = None
+        self.elapsed = self.gain = self.net = 0.0
+        self.capacity = self.health = None
+        self.method = ""
+        self.warning = ""
+        self.stop_reason = ""
+        self.complete = False
+        self._integral = 0.0
+        self._direction = 0
+        self._counter_ok = self._current_ok = True
+        self._independent = False
+        self._points = []
+
+    def curve(self):
+        column = 1 if self.method == "电量计差值" else 2
+        return [(row[0], row[column] * self.factor) for row in self._points]
+
+    def add(self, sample):
+        if self.stop_reason:
+            return
+        level = to_number(sample.get("level_pct"))
+        ts = to_number(sample.get("ts"))
+        status = sample.get("status_code")
+        if sample.get("simulated"):
+            self.stop_reason = "手机正在模拟电池状态，请恢复真实读数后重测。"
+            return
+        if level is None or not 0 <= level <= 100 or ts is None:
+            self.stop_reason = "电量或采样时间缺失，请检查设备连接。"
+            return
+        prev = self.last
+        full = status == 5 or level == 100
+        if status != 2 and not (prev and status == 5):
+            self.stop_reason = "手机未在充电，请连接电源后重新开始。"
+            return
+        if not prev and (full or level > 100 - self.MIN_GAIN):
+            self.stop_reason = "剩余充电区间不足，请在电量较低时开始，建议从 20% 左右充起。"
+            return
+
+        counter = _positive_finite(sample.get("charge_counter_mah"))
+        amps = to_number(sample.get("current_a"))
+        self._counter_ok &= counter is not None
+        self._current_ok &= amps is not None and abs(amps) <= 30 and not sample.get("current_estimated")
+        if self._current_ok and not self._direction and abs(amps) >= 0.02:
+            # 部分 ROM 充电为负。固定本轮极性，让反向电流扣减净充入量。
+            self._direction = 1 if amps > 0 else -1
+        if prev:
+            dt = ts - prev["ts"]
+            if dt <= 0 or dt > self.MAX_GAP:
+                self.stop_reason = "采样中断或电脑休眠，已保留中断前的数据，请重新测试。"
+                return
+            if sample.get("device") != prev.get("device"):
+                self.stop_reason = "设备信息发生变化，请重新连接后测试。"
+                return
+            src, old = sample.get("sources", {}), prev.get("sources", {})
+            step = level - prev["level_pct"]
+            if step < 0 or step > 3 or src.get("level_pct") != old.get("level_pct"):
+                self.stop_reason = "电量回落、跳变或来源改变，请保持稳定充电后重测。"
+                return
+            self._counter_ok &= src.get("charge_counter_mah") == old.get("charge_counter_mah")
+            self._current_ok &= src.get("current_a") == old.get("current_a")
+            if self._current_ok:
+                self._integral += (amps + prev["current_a"]) * 0.5 * dt / 3.6
+            if self._counter_ok:
+                jump = (counter - prev["charge_counter_mah"]) * self.factor
+                self._counter_ok = -0.01 * self.basis <= jump <= self.basis * 0.03 + dt * 30 / 3.6
+                if step == 0 and abs(jump) >= 0.1:
+                    self._independent = True
+        if not self._counter_ok and not self._current_ok:
+            self.stop_reason = "未取得连续有效的电量计或电池电流，无法测容。请在读取诊断中检查权限。"
+            return
+        if not prev:
+            self.first = sample
+        self.last = sample
+        self.elapsed = ts - self.first["ts"]
+        self.gain = round(level - self.first["level_pct"], 1)
+        delta = counter - self.first["charge_counter_mah"] if self._counter_ok else 0.0
+        integral = self._integral * self._direction
+        if len(self._points) >= 4096:
+            self._points = self._points[::2]
+        self._points.append((self.elapsed, delta, integral))
+
+        # 计数器可能恒定，或只是系统用百分比乘以标称容量生成的占位数。
+        coupled = self.gain >= 3 and not self._independent
+        use_counter = self._counter_ok and not (coupled and self._current_ok and integral > 0)
+        self.method = "电量计差值" if use_counter else "电流积分"
+        self.net = (delta if use_counter else integral) * self.factor
+        self.warning = ""
+        self.capacity = self.health = None
+        if self.gain >= self.MIN_GAIN and self.elapsed >= self.MIN_SECONDS:
+            capacity = self.net * 100 / self.gain
+            health = capacity / self.basis * 100
+            if not 20 <= health <= 120:
+                self.warning = "结果超出合理范围，请核对容量基准、电芯口径和手机读数。"
+            elif use_counter and coupled:
+                self.warning = "电量计仅随百分比变化，无法确认独立计量，暂不估算健康度。"
+            else:
+                self.capacity, self.health = capacity, health
+                if health > 105:
+                    self.warning = "估算超过 105%，请核对基准和电芯口径后复测。"
+        if full:
+            self.complete = True
+            self.stop_reason = "手机已报满电，已自动结束测容。"
+
+
 def derive(
     record: dict,
     design_override: float | None = None,
@@ -1908,15 +2066,7 @@ def derive(
     simulated = str(raw.get("updates stopped", "")).lower() in ("true", "1")
     if simulated:
         notes.append("系统正在模拟电池状态。本次只供排查，不评级，也不写入历史。")
-    scale = _positive_finite(raw.get("scale")) or 100
-    level_pct, sources["level_pct"] = _first_valid(lambda x: x, (
-        ("系统框架", _percent(raw.get("level"), scale)),
-        ("电池属性", _percent(props.get("level"), _positive_finite(props.get("scale")) or 100)),
-        ("健康服务", _percent(props["_hal"].get("level"))),
-        *((key, _percent(v)) for key, v in _nodes(sysfs, "capacity")),
-    ))
-    status_code, sources["status_code"] = _first_valid(
-        lambda x: _code(x, _STATUS_CODES), (*_services(raw, props, "status"), *_nodes(sysfs, "status")))
+    level_pct, status_code = _level_status(raw, props, sysfs, sources)
     health_code, sources["health_code"] = _first_valid(
         lambda x: _code(x, _HEALTH_CODES), (*_services(raw, props, "health"), *_nodes(sysfs, "health")))
 
@@ -1960,9 +2110,7 @@ def derive(
             "已选择串联双电芯，但端电压已高于 5.6 V，系统上报的应是整包电压，功率未再乘 2。"
             "该选择仅用于功率相关的电压换算，不改变电池健康度。"
         )
-    counter_ua, sources["charge_counter_mah"] = _first_valid(
-        lambda x: normalize_counter(x, level_pct),
-        (*_services(raw, props, "charge counter"), *_nodes(sysfs, "charge_counter", "battery_rm")))
+    counter_ua = _counter_uah(raw, props, sysfs, level_pct, sources)
     charge_full_mah, capacity_source, full_src, fcc_origin = _capacity(raw, props, sysfs)
     design_mah, design_origin = _first_valid(mah_from, (
         *_nodes(sysfs, "charge_full_design", "design_capacity"), *_services(raw, props, "full charge design")))

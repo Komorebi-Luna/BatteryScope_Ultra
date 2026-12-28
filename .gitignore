@@ -51,6 +51,7 @@ env/
 *.swp
 Thumbs.db
 desktop.ini
+/docs/screenshots/*.miora
 # Third-party apps / reverse-engineering artifacts / certificates / local keys
 *.apk
 *.apks

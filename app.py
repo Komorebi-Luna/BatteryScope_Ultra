@@ -210,8 +210,9 @@ class MonitorWorker(QThread):
     failed = Signal(str)
 
     def __init__(self, adb_exe: str, serial: str, interval: float, rated, typical, model: str = "", *,
-                 cells=1, server_port=None):
+                 cells=1, server_port=None, measurement=False):
         super().__init__()
+        self.measurement = measurement
         self.adb_exe = adb_exe
         self.server_port = server_port
         self.serial = serial
@@ -232,29 +233,32 @@ class MonitorWorker(QThread):
         next_tick = time.monotonic()
         while not self._stop_event.is_set():
             try:
-                record = charge.collect(adb, light=True)
-                if self._stop_event.is_set():
-                    return
-                rated, typical = self.rated, self.typical
-                cells = self.cells
-                got = (record.get("device") or {}).get("model") or ""
-                if self.model and got and self.model != got:
-                    rated, typical, cells = None, None, 1
-                rep = charge.derive(record, rated, typical, cells=cells)
-                if rep.get("current_a") is None:
-                    raw = record.get("battery_raw") or {}
-                    powered = any(
-                        str(raw.get(k, "")).strip().lower() == "true"
-                        for k in ("ac powered", "usb powered", "wireless powered", "dock powered")
-                    )
-                    amps = estimator.sample(
-                        time.monotonic(), rep.get("charge_counter_mah"),
-                        charging=bool(powered or rep.get("status_code") == 2),
-                    )
-                    if amps is not None:
-                        charge.apply_estimated_current(rep, amps)
+                if self.measurement:
+                    rep = charge.collect(adb, measurement=True)
                 else:
-                    estimator.reset()
+                    record = charge.collect(adb, light=True)
+                    if self._stop_event.is_set():
+                        return
+                    rated, typical = self.rated, self.typical
+                    cells = self.cells
+                    got = (record.get("device") or {}).get("model") or ""
+                    if self.model and got and self.model != got:
+                        rated, typical, cells = None, None, 1
+                    rep = charge.derive(record, rated, typical, cells=cells)
+                    if rep.get("current_a") is None:
+                        raw = record.get("battery_raw") or {}
+                        powered = any(
+                            str(raw.get(k, "")).strip().lower() == "true"
+                            for k in ("ac powered", "usb powered", "wireless powered", "dock powered")
+                        )
+                        amps = estimator.sample(
+                            time.monotonic(), rep.get("charge_counter_mah"),
+                            charging=bool(powered or rep.get("status_code") == 2),
+                        )
+                        if amps is not None:
+                            charge.apply_estimated_current(rep, amps)
+                    else:
+                        estimator.reset()
                 consecutive_errors = 0
                 if not self._stop_event.is_set():
                     self.sample.emit(rep)
@@ -1227,6 +1231,17 @@ class LiquidSidebarNav(QWidget):
     def _y_for(self, idx: int) -> float:
         return 2.0 + idx * (self._row_h + self._row_gap)
 
+    def fit_height(self, window_height):
+        # Reserve room for both the wireless button and the multi-device selector.
+        row = min(46, max(33, (window_height - 338) // 6))
+        gap = min(9, max(2, (window_height - 540) // 16))
+        if (row, gap) == (self._row_h, self._row_gap):
+            return
+        self._anim.stop()
+        self._row_h, self._row_gap = row, gap
+        self.setFixedHeight(len(self._items) * (row + gap) - gap + 8)
+        self._on_slide_done()
+
     def _on_slide(self, v):
         self._stretch = float(v)
         self._pill_y = self._from_y + (self._y_for(self._current)-self._from_y)*self._stretch
@@ -2135,7 +2150,7 @@ class ConnectPage(QWidget):
         note = text_label("只读采集，数据保存在本机。不同厂商开放的电池字段可能不同。", "Muted")
         note.setWordWrap(True)
         bottom.addWidget(note, 1)
-        bottom.addWidget(button("连接诊断", "gauge", lambda: win.nav.setCurrentRow(3), height=36))
+        bottom.addWidget(button("连接诊断", "gauge", lambda: win.nav.setCurrentRow(4), height=36))
         root.addLayout(bottom)
 
 
@@ -2207,6 +2222,8 @@ class DashboardPage(QWidget):
         warn_layout.addWidget(self.warn_text, 1)
         self.basis_button = button("填写基准", "settings", win.edit_capacity, height=34)
         warn_layout.addWidget(self.basis_button)
+        self.measure_button = button("充电测容", "bolt", lambda: win.nav.setCurrentRow(2), height=34)
+        warn_layout.addWidget(self.measure_button)
         self.warn.hide()
         root.addWidget(self.warn)
         mid = QHBoxLayout()
@@ -2324,6 +2341,8 @@ class DashboardPage(QWidget):
             f'<b style="color:{theme.WARN_DEEP}">{escape(ctx["warn_title"])}</b>　{escape(ctx["warn_body"])}'
         )
         self.basis_button.setVisible(ctx["missing_basis"] and not self.win.demo)
+        self.measure_button.setVisible(not ctx["missing_basis"] and not rep.get("simulated")
+                                       and (not rep.get("system_soh") or not rep.get("charge_full_mah")))
         self.warn.setVisible(bool(ctx["warn_title"]))
         lvl, temp = rep.get("level_pct"), rep.get("temp_c")
         self.tile_level.set_progress(None if lvl is None else lvl/100, theme.GOOD if (lvl or 0) >= 20 else theme.WARN)
@@ -2739,6 +2758,9 @@ class MonitorPage(QWidget):
         if self.win.demo:
             self.replay_reveal()
             return
+        if self.win.page_measure.worker:
+            self.win.toast("请先结束充电测容。", True)
+            return
         if self.win._scanning or self.worker is not None:
             return
         if not self.win.adb_exe or not self.win.serial:
@@ -3005,6 +3027,259 @@ class MonitorPage(QWidget):
     def shutdown(self):
         if self.worker:
             self.worker.stop()
+
+
+class MeasurePage(QWidget):
+    """An isolated charging run. No overview report, history row or vendor SOH is reused."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.worker = None
+        self.session = None
+        self.stopping = False
+        self.error = ""
+        root = page_layout(self)
+        head = heading(root, "充电测容", "用一段充电过程估算电池健康度，适用于无法直接读取健康度的手机。")
+        self.status = Pill("待开始", theme.MUT, height=30)
+        head.addWidget(self.status)
+        self.toggle = button("开始测容", "bolt", self.run_or_stop, True, 38)
+        head.addWidget(self.toggle)
+        root.addWidget(make_rule())
+
+        hero = DeepGlass()
+        layout = QHBoxLayout(hero)
+        layout.setContentsMargins(16, 15, 25, 16)
+        layout.setSpacing(20)
+        self.dial = HealthDial()
+        self.dial.setMinimumSize(186, 212)
+        self.dial.setMaximumSize(254, 250)
+        layout.addWidget(self.dial, 3)
+        details = QVBoxLayout()
+        details.setSpacing(7)
+        top = QHBoxLayout()
+        self.fields = []
+        for title, icon, hue in (("净充入量", "bolt", theme.GOOD), ("估算满充容量", "battery", theme.ACCENT),
+                                 ("测容时长", "history", theme.ACCENT_2)):
+            col = QVBoxLayout()
+            col.setSpacing(3)
+            col.addLayout(make_section_header(title, icon, hue))
+            value = text_label("")
+            value.setTextFormat(Qt.RichText)
+            col.addWidget(value)
+            self.fields.append(value)
+            top.addLayout(col, 1)
+        details.addLayout(top)
+        details.addWidget(make_rule())
+        soc = QHBoxLayout()
+        self.start_level = text_label("", "Dim")
+        self.end_level = text_label("", "Dim")
+        self.gain = text_label("")
+        self.gain.setStyleSheet("font-size:14px;font-weight:600;color:#087E6D;")
+        soc.addWidget(self.start_level)
+        soc.addStretch()
+        soc.addWidget(self.gain)
+        soc.addStretch()
+        soc.addWidget(self.end_level)
+        details.addLayout(soc)
+        self.range = charts.ChargeRange()
+        details.addWidget(self.range)
+        self.hint = text_label("", "Muted")
+        self.hint.setWordWrap(True)
+        self.hint.setMinimumHeight(38)
+        details.addWidget(self.hint)
+        layout.addLayout(details, 8)
+        root.addWidget(hero)
+
+        controls = make_card(radius=17)
+        line = QHBoxLayout(controls)
+        line.setContentsMargins(16, 9, 12, 10)
+        line.addWidget(IconBadge("scale", theme.ACCENT, 22))
+        self.basis = text_label("", "Dim")
+        line.addWidget(self.basis)
+        line.addStretch()
+        self.factor = LiquidComboBox()
+        self.factor.addItem("已合计  ×1", 1)
+        self.factor.addItem("单芯上报  ×2", 2)
+        self.factor.setFixedSize(140, 34)
+        self.factor.setToolTip("仅当确认双电芯手机的电量计或电流只上报单芯口径时选 ×2，影响下一次测容。")
+        line.addWidget(self.factor)
+        self.edit = button("设置基准", "settings", win.edit_capacity, height=34)
+        line.addWidget(self.edit)
+        root.addWidget(controls)
+
+        card = make_card(hi=True)
+        chart_layout = QVBoxLayout(card)
+        chart_layout.setContentsMargins(18, 15, 18, 13)
+        self.source = Pill("自动选择", theme.GOOD, height=26)
+        chart_layout.addLayout(make_section_header("累计净充入量  ·  mAh", "monitor", theme.GOOD, self.source))
+        self.curve = charts.ChargeCurve()
+        chart_layout.addWidget(self.curve, 1)
+        root.addWidget(card, 1)
+        guide = make_card(radius=16)
+        foot = QHBoxLayout(guide)
+        foot.setContentsMargins(15, 10, 15, 11)
+        foot.addWidget(IconBadge("info", theme.ACCENT, 22))
+        note = text_label("建议从 20% 充到 80%，尽量息屏并保持电脑唤醒。估算仅供参考，不参与概览评级和历史趋势。", "Dim")
+        note.setWordWrap(True)
+        foot.addWidget(note, 1)
+        root.addWidget(guide)
+
+    def reset(self):
+        self.session = None
+        self.error = ""
+        self.factor.setCurrentIndex(0)
+        self.refresh()
+
+    def populate_demo(self):
+        self.session = charge.ChargeSession(5400)
+        for i in range(721):
+            t = i / 720
+            progress = 1.32*t - 0.32*t*t + 0.009*math.sin(t*math.tau*3)
+            self.session.add({"ts": i*3, "level_pct": round(20 + 60*progress), "status_code": 2,
+                              "charge_counter_mah": 940 + 2813.4*progress})
+        self.refresh()
+
+    def run_or_stop(self):
+        if self.worker:
+            self.stop()
+            return
+        w = self.win
+        if w.demo or w._busy():
+            return
+        if not w.serial or not w.adb_exe:
+            w.scan_devices()
+            return
+        if w.page_mon.worker:
+            w.toast("请先停止实时监控，再开始测容。", True)
+            return
+        rated, typical, model = w.overrides()
+        basis = charge.to_number(typical or rated)
+        if not model or not w.cells_setting() or not basis or not 100 <= basis <= 100000:
+            w.edit_capacity()
+            return
+        self.error = ""
+        self.session = charge.ChargeSession(basis, self.factor.currentData() if w.cells_setting() == 2 else 1)
+        self.worker = MonitorWorker(w.adb_exe, w.serial, 3, rated, typical, model,
+                                    server_port=w.server_port, measurement=True)
+        self.worker.sample.connect(self.on_sample)
+        self.worker.failed.connect(self.on_failed)
+        self.worker.finished.connect(self.finished)
+        w._enable_actions()
+        self.worker.start()
+
+    def on_sample(self, rep):
+        if not self.worker or self.stopping or self.win._closing:
+            return
+        dev = rep.get("device") or {}
+        if dev.get("serial") != self.win.serial or (dev.get("model") and dev["model"] != self.worker.model):
+            self.error = "连接的设备与开始时不一致，请刷新设备后重测。"
+            self.stop()
+            return
+        self.session.add(rep)
+        if self.session.stop_reason:
+            self.stop()
+        else:
+            self.refresh()
+
+    def stop(self):
+        self.stopping = True
+        self.worker.stop()
+        self.refresh()
+
+    def on_failed(self, msg):
+        if not self.stopping:
+            self.error = "采样中断，请检查连接后重测。"
+            self.win.toast(msg[:110], True)
+
+    def finished(self):
+        self.worker.deleteLater()
+        self.worker = None
+        self.stopping = False
+        if not self.win._closing:
+            self.win._enable_actions()
+
+    def refresh(self):
+        w, s = self.win, self.session
+        running = self.worker is not None
+        ready = bool(w.adb_exe and w.serial)
+        rated, typical, _ = w.overrides()
+        if w.demo:
+            typical = 5400
+        basis = charge.to_number(typical or rated)
+        label = "典型" if typical else "额定"
+        channel = "演示" if w.demo else "无线调试" if wireless.is_wifi(w.serial) else "USB 调试"
+        self.basis.setText((channel + "    ·    " if ready else "") +
+                           (f"{label}容量   {basis:g} mAh" if basis else "尚未设置容量基准"))
+        self.factor.setVisible(w.cells_setting() == 2)
+        self.factor.setEnabled(not running)
+        self.edit.setVisible(not w.demo)
+        self.edit.setEnabled(ready and not w._busy())
+        self.toggle.setVisible(not w.demo)
+        self.toggle.setEnabled(not self.stopping and (running or not w._busy()))
+        self.toggle.setText("结束测容" if running else "检测设备" if not ready else "重新测容" if s else "开始测容")
+        self.toggle.set_icon_name("close" if running else "bolt" if ready else "refresh")
+        self.toggle.setObjectName("Ghost" if running else "Primary")
+        measured = bool(s and s.first)
+        reason = self.error or (s.stop_reason if s else "")
+        interrupted = bool(reason and not s.complete)
+        if w.demo:
+            self.status.set("演示数据", theme.ACCENT)
+        elif self.stopping:
+            self.status.set("正在结束", theme.MUT)
+        elif running:
+            if self.status.text() != "测容中":
+                self.status.set("测容中", theme.GOOD)
+                self.status.start_pulse()
+        elif interrupted:
+            self.status.set("已中断", theme.WARN_DEEP)
+        elif s:
+            self.status.set("已结束", theme.ACCENT)
+        else:
+            self.status.set("待开始" if ready else "待连接", theme.MUT)
+
+        health = s.health if s else None
+        self.dial.set_value(health, "估算健康度", label + "容量口径" if health is not None else "等待有效区间",
+                            animated=False, muted=health is None)
+        minutes, seconds = divmod(int(s.elapsed if s else 0), 60)
+        duration = f"{minutes//60:02d}:{minutes%60:02d}:{seconds:02d}"
+        self.fields[0].setText(_split_value_html(f"{s.net:.1f} mAh" if measured else "—", theme.GOOD))
+        self.fields[1].setText(_split_value_html(f"{s.capacity:.0f} mAh" if s and s.capacity else "—"))
+        self.fields[2].setText(f'<span style="font-weight:600;font-size:22px;color:#354161">{duration}</span>')
+        self.range.levels = (s.first["level_pct"], s.last["level_pct"]) if measured else None
+        self.range.update()
+        self.start_level.setText(f'起始   {s.first["level_pct"]:g}%' if measured else "起始   —")
+        self.end_level.setText(f'当前   {s.last["level_pct"]:g}%' if measured else "当前   —")
+        self.gain.setText(f"+{s.gain:g} 个百分点" if measured else "充电区间")
+        self.curve.points = s.curve() if measured else []
+        self.curve.update()
+        self.source.set((s.method + f"  ×{s.factor}") if measured else "自动选择", theme.GOOD)
+        if measured:
+            key = "current_a" if s.method == "电流积分" else "charge_counter_mah"
+            self.source.setToolTip(s.last.get("sources", {}).get(key, ""))
+        else:
+            self.source.setToolTip("优先使用电量计差值，缺失时尝试对电池电流积分。")
+        hint = "用 USB 连接电脑充电，或开启无线调试并接上充电器。电量上升至少 20 个百分点、持续至少 2 分钟后显示估算。"
+        if s:
+            if s.warning:
+                hint = s.warning
+            elif health is not None:
+                hint = f"净充入 {s.net:.1f} mAh ÷ 电量增幅 {s.gain:g}% ≈ 满充 {s.capacity:.0f} mAh。"
+            elif running and not measured:
+                hint = "正在检查充电状态和电量计，请保持连接。"
+            else:
+                pending = []
+                if s.gain < s.MIN_GAIN:
+                    pending.append(f"电量再升 {s.MIN_GAIN-s.gain:g} 个百分点")
+                if s.elapsed < s.MIN_SECONDS:
+                    pending.append(f"继续采样 {math.ceil(s.MIN_SECONDS-s.elapsed)} 秒")
+                hint = "，".join(pending) + "后显示估算。"
+                if not running or reason:
+                    hint = "有效充电区间不足，未生成估算。"
+        if reason:
+            hint = reason + (" " + hint if measured else "")
+        self.hint.setText(hint)
+        self.hint.setStyleSheet("color:" + (theme.WARN_DEEP if interrupted or (s and s.warning) else theme.MUT))
 
 
 class SettingsPage(QWidget):
@@ -3850,7 +4125,7 @@ class WirelessDialog(GlassDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("无线调试 · BatteryScope Ultra V3.3")
+        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.0")
         self.setFixedWidth(730)
         self.body.setContentsMargins(25, 19, 25, 19)
         self.body.setSpacing(9)
@@ -4568,7 +4843,7 @@ class MainWindow(QMainWindow):
         edition = text_label("ULTRA")
         edition.setStyleSheet("color:#087456;font:700 11px 'Segoe UI';letter-spacing:1.8px;")
         labels.addWidget(edition)
-        ver = text_label("V3.3", "VersionBadge")
+        ver = text_label("V4.0", "VersionBadge")
         ver.setStyleSheet("color:#5A46D6;background:rgba(142,109,247,0.18);border:1px solid rgba(124,92,240,0.48);border-radius:6px;font:700 12px 'Segoe UI';padding:0 7px;")
         labels.addWidget(ver)
         labels.addStretch()
@@ -4579,8 +4854,8 @@ class MainWindow(QMainWindow):
         sl.addWidget(make_rule())
         sl.addSpacing(11)
         self.nav = LiquidSidebarNav([
-            ("电池概览","overview"), ("实时监控","monitor"), ("历史记录","history"),
-            ("读取诊断","gauge"), ("设置","settings")])
+            ("电池概览","overview"), ("实时监控","monitor"), ("充电测容","bolt"),
+            ("历史记录","history"), ("读取诊断","gauge"), ("设置","settings")])
         self.nav.currentRowChanged.connect(self._on_nav)
         sl.addWidget(self.nav)
         sl.addStretch()
@@ -4613,6 +4888,7 @@ class MainWindow(QMainWindow):
         self.stack.setAutoFillBackground(False)
         self.page_dash = DashboardPage(self)
         self.page_mon = MonitorPage(self)
+        self.page_measure = MeasurePage(self)
         self.page_hist = HistoryPage(self)
         self.page_diag = DiagnosticsPage(self)
         self.page_set = SettingsPage(self)
@@ -4631,7 +4907,7 @@ class MainWindow(QMainWindow):
         self.dash_scroll = scroll(self.page_dash)
         self.home.addWidget(self.dash_scroll)
         self.stack.addWidget(self.home)
-        for page in (self.page_mon, self.page_hist, self.page_diag, self.page_set):
+        for page in (self.page_mon, self.page_measure, self.page_hist, self.page_diag, self.page_set):
             self.stack.addWidget(scroll(page))
         outer.addWidget(self.stack,1)
 
@@ -4690,11 +4966,13 @@ class MainWindow(QMainWindow):
 
     def _refresh_page(self):
         idx = self.stack.currentIndex()
-        if idx in (2,3,4):
-            (self.page_hist, self.page_diag, self.page_set)[idx-2].refresh()
+        if idx in (2,3,4,5):
+            (self.page_measure, self.page_hist, self.page_diag, self.page_set)[idx-2].refresh()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "nav"):
+            self.nav.fit_height(self.height())
         overlay = getattr(getattr(self, "stack", None), "_overlay", None)
         if overlay is not None:
             overlay.hide()
@@ -4716,7 +4994,7 @@ class MainWindow(QMainWindow):
             self._win_fade_anim = anim
 
     def _busy(self):
-        return self._closing or self._scanning or self._collecting
+        return self._closing or self._scanning or self._collecting or self.page_measure.worker is not None
 
     def _enable_actions(self):
         ready = not self._busy()
@@ -4726,6 +5004,7 @@ class MainWindow(QMainWindow):
         self.page_connect.preview.setEnabled(ready)
         self.btn_wifi.setEnabled(ready)
         self.device_select.setEnabled(ready)
+        self.page_measure.refresh()
 
     def open_wireless(self):
         if self._busy() or self.demo:
@@ -4780,6 +5059,7 @@ class MainWindow(QMainWindow):
         self.page_dash.pill_conn.stop_pulse()
         self.home.setCurrentIndex(0)
         self.page_mon.reset_samples()
+        self.page_measure.reset()
         self.page_dash.gauge.set_value(None)
 
     def _on_scanned(self, devices, adb, error=""):
@@ -4916,6 +5196,7 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             self.toast(f"未能保存容量基准：{exc}", True)
             return
+        self.page_measure.reset()
         self._config = new_config
         self.toast("已保存容量基准与电芯类型，正在重新采集。")
         self.refresh()
@@ -5168,6 +5449,7 @@ class MainWindow(QMainWindow):
         self.home.setCurrentIndex(1)
         self.page_dash.update_report(self.latest)
         self.page_mon.populate_demo()
+        self.page_measure.populate_demo()
         self.page_set.refresh()
         self.page_mon.hint.setText("演示曲线仅供预览。退出演示并连接手机后可启动实时监控。")
 
@@ -5192,7 +5474,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self._closing = True
         running = False
-        for worker in (self.page_mon.worker, getattr(self, "worker_scan", None), getattr(self, "worker_collect", None)):
+        for worker in (self.page_mon.worker, self.page_measure.worker, getattr(self, "worker_scan", None), getattr(self, "worker_collect", None)):
             if worker and worker.isRunning():
                 worker.stop()
                 running = True
@@ -5295,7 +5577,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("BatteryScope Ultra")
-    app.setApplicationVersion("3.3.0.0")
+    app.setApplicationVersion("4.0.0.0")
     font_ok = theme.load_fallback_font(resource_path("assets/BatteryScopeUI.ttf"), verify=check)
     icon_file = resource_path("assets/app.png")
     if icon_file.exists():
@@ -5315,8 +5597,10 @@ def main() -> int:
         wifi_check = WirelessDialog(win)
         wifi_check.qr.render_code(*wireless.qr_credentials())
         valid = (not wifi_check.qr.pixmap().isNull() and wifi_check.stack.count() == 3
+                 and win.page_measure.session.health is not None
+                 and not win.page_measure.grab().isNull()
                  and font_ok and adb and charge.Adb(adb).run(["version"], timeout=10)[0] == 0
-                 and win.findChild(QLabel, "VersionBadge").text() == "V3.3"
+                 and win.findChild(QLabel, "VersionBadge").text() == "V4.0"
                  and not win.grab().isNull() and not app.windowIcon().isNull())
         wifi_check.close()
         licenses = win.page_set.license_dialog()

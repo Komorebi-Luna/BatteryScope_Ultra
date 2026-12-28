@@ -8,7 +8,7 @@ class ReleasePolicy(TestCase):
     def test_sensitive_paths(self):
         for name in ("docs/Config.JSON", "docs/DATA/p.txt", "_internal/Backup/a.txt",
                      "docs/../key", "/drive", "C:/file", "docs/s.APK", "_internal/AdbKey",
-                     "docs/snapshots/test", "docs/.env.local", "tmp/a", "report.PFX"):
+                     "docs/snapshots/test", "docs/.env.local", "tmp/a", "report.PFX", "docs/a.miora"):
             with self.subTest(path=name), self.assertRaises(ValueError):
                 check_path(name)
 

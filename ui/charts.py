@@ -35,6 +35,98 @@ from . import theme
 from charge import format_power_w
 
 
+class ChargeRange(QWidget):
+    """Highlight just the observed part of the battery's 0–100% scale."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(32)
+        self.levels = None
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = self.width() - 18
+        p.setPen(Qt.NoPen)
+        for i in range(50):
+            p.setBrush(QColor(110, 137, 182, 44))
+            p.drawRoundedRect(QRectF(9 + i*w/50, 10, w/50 - 2, 12), 2, 2)
+        if self.levels:
+            x1, x2 = (9 + w*v/100 for v in self.levels)
+            grad = QLinearGradient(x1, 0, x2 + 1, 0)
+            grad.setColorAt(0, QColor("#5784EF"))
+            grad.setColorAt(1, QColor("#06B28C"))
+            p.setBrush(grad)
+            p.drawRoundedRect(QRectF(x1, 10, x2-x1, 12), 5, 5)
+            for x, color in ((x1, "#5784EF"), (x2, "#059578")):
+                p.setPen(QPen(QColor(color), 3))
+                p.setBrush(Qt.white)
+                p.drawEllipse(QPointF(x, 16), 6, 6)
+        p.end()
+
+
+class ChargeCurve(QWidget):
+    """Plot cumulative mAh at actual monotonic timestamps, including uneven intervals."""
+
+    def __init__(self):
+        super().__init__()
+        self.points = []
+        self.setMinimumHeight(145)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setFont(theme.make_font(12, QFont.Medium, numeric=True))
+        box = QRectF(62, 13, self.width()-96, self.height()-44)
+        if len(self.points) < 2:
+            p.setPen(QColor(theme.MUT))
+            p.setFont(theme.make_font(14))
+            p.drawText(box, Qt.AlignCenter, "开始测容后，这里会显示电池净充入量的变化")
+            p.end()
+            return
+        elapsed = self.points[-1][0]
+        values = [v for _, v in self.points]
+        low, high = min(0, min(values)), max(1, max(values))
+        ticks = _nice_ticks(low, high, 4)
+        if ticks[-1] < high:
+            ticks.append(2*ticks[-1] - ticks[-2])
+        def y_at(v):
+            return box.bottom() - (v-ticks[0])/(ticks[-1]-ticks[0])*box.height()
+        for v in ticks:
+            y = y_at(v)
+            p.setPen(QPen(QColor(97, 122, 159, 51), 1, Qt.DashLine))
+            p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
+            p.setPen(QColor(theme.MUT))
+            p.drawText(QRectF(0, y-10, 52, 20), Qt.AlignRight | Qt.AlignVCenter, f"{v:g}")
+        for i in range(5):
+            x = box.left() + box.width()*i/4
+            minutes, sec = divmod(round(elapsed*i/4), 60)
+            label = f"{minutes:02d}:{sec:02d}"
+            p.drawText(QRectF(x-34, box.bottom()+7, 68, 22), Qt.AlignCenter, label)
+        path = QPainterPath()
+        for i, (t, v) in enumerate(self.points):
+            x, y = box.left() + box.width()*t/elapsed, y_at(v)
+            if i:
+                path.lineTo(x, y)
+            else:
+                path.moveTo(x, y)
+        fill = QPainterPath(path)
+        fill.lineTo(box.right(), box.bottom())
+        fill.lineTo(box.left(), box.bottom())
+        shade = QLinearGradient(0, box.top(), 0, box.bottom())
+        shade.setColorAt(0, QColor(25, 202, 166, 88))
+        shade.setColorAt(1, QColor(74, 146, 226, 9))
+        p.fillPath(fill, shade)
+        stroke = QLinearGradient(box.topLeft(), box.topRight())
+        stroke.setColorAt(0, QColor("#5784EF"))
+        stroke.setColorAt(1, QColor("#029574"))
+        p.setPen(QPen(QBrush(stroke), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(path)
+        p.setBrush(Qt.white)
+        p.drawEllipse(path.currentPosition(), 5, 5)
+        p.end()
+
+
 def _nice_ticks(lo: float, hi: float, target: int = 5) -> list[float]:
     if hi <= lo:
         return [lo]

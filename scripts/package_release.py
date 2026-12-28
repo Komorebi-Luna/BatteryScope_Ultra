@@ -10,9 +10,9 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = "BatteryScope_Ultra_V3.3"
+APP = "BatteryScope_Ultra_V4.0"
 EXE = APP + ".exe"
-PREFIX = "BatteryScope Ultra V3.3/"
+PREFIX = "BatteryScope Ultra V4.0/"
 SRC = ROOT / "dist" / APP
 OUT = ROOT / "release" / (APP + "_Windows_x64.zip")
 DOCS = {"LICENSE", "README.md", "使用说明.txt", "更新日志.txt", "SOURCE_CODE.md",
@@ -30,7 +30,7 @@ DENY_DIRS = {"data", "runtime", "backup", "_private_backup", "snapshots", "build
 DENY_FILES = {"history.csv", "history_devices.json", "config.json", "adbkey", "adbkey.pub",
               "local.properties", ".env"}
 DENY_EXT = {".apk", ".apks", ".xapk", ".dex", ".smali", ".jks", ".pfx", ".p12", ".key",
-            ".pem", ".log", ".tmp", ".pdb", ".csv", ".bak", ".dmp", ".pyc", ".7z"}
+            ".pem", ".log", ".tmp", ".pdb", ".csv", ".bak", ".dmp", ".pyc", ".7z", ".miora"}
 NOTICES = {"LICENSES/Qt-Third-Party-Notices.txt", "LICENSES/Python-Vendored.txt",
            "LICENSES/Runtime-Licenses.txt", "LICENSES/Additional-Runtime-Notices.md",
            "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt", "LICENSES/Qt-LGPLv3-NOTICE.txt",
@@ -63,7 +63,8 @@ def validate(names: list[str]) -> None:
             raise ValueError(f"Unexpected top-level entry: {name}")
     needed = DOCS | NOTICES | {EXE, "docs/PROVENANCE.md", "docs/THIRD_PARTY_INVENTORY.md",
         "docs/screenshots/monitor.png", "docs/screenshots/capacity-ai-search.png",
-        "docs/screenshots/history-confidence.png", "_internal/python313.dll",
+        "docs/screenshots/history-confidence.png", "docs/screenshots/charge-session.png",
+        "_internal/python313.dll",
         "_internal/PySide6/plugins/platforms/qwindows.dll", "_internal/base_library.zip",
         "_internal/PySide6/pyside6.abi3.dll", "_internal/shiboken6/shiboken6.abi3.dll"}
     needed.update(f"_internal/{n}.pyd" for n in NATIVE)

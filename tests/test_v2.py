@@ -287,7 +287,7 @@ class Desktop(unittest.TestCase):
 
     def test_small_screen_nav(self):
         w = self.win
-        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V3.3")
+        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.0")
         self.assertEqual(w.dash_scroll.horizontalScrollBar().maximum(),0)
         guide_titles = [label.text() for label in w.page_dash.findChildren(self.app.QLabel)]
         self.assertIn("USB 调试", guide_titles)
@@ -299,14 +299,14 @@ class Desktop(unittest.TestCase):
         self.assertTrue(w.dash_scroll.viewport().rect().contains(
             guide.mapTo(w.dash_scroll.viewport(), guide.rect().center())
         ))
-        for i in (1,3,4,2,0,4,1,2):
+        for i in (1,4,5,2,0,4,1,3):
             w.nav.setCurrentRow(i)
             _pump(self.qa,30)
         _pump(self.qa,630)
-        self.assertEqual(w.stack.currentIndex(),2)
+        self.assertEqual(w.stack.currentIndex(),3)
         self.assertEqual(w.page_hist.table.rowCount(),12)
         self.assertIsNone(w.stack._overlay)
-        self.assertEqual(w.nav._pill_y,w.nav._y_for(2))
+        self.assertEqual(w.nav._pill_y,w.nav._y_for(3))
 
     def test_cell_choice_mandatory_and_wired_to_monitor_power(self):
         w = self.win
@@ -346,6 +346,62 @@ class Desktop(unittest.TestCase):
         # 只改电芯类型、不改容量时也能正确保存
         w._config = {"devices": {"PJD110": {"rated": 5260, "typical": 5400, "cells": 2}}}
         m.reset_samples()
+
+    def test_measurement_small_screen_and_demo(self):
+        w = self.win
+        w.resize(880, 540)
+        w.nav.setCurrentRow(2, animate=False)
+        _pump(self.qa, 60)
+        self.assertEqual(w.stack.currentWidget().widget(), w.page_measure)
+        self.assertEqual(w.stack.currentWidget().horizontalScrollBar().maximum(), 0)
+        self.assertAlmostEqual(w.page_measure.session.health, 4689 / 54)
+        with patch.object(charge, "collect") as collect:
+            w.page_measure.run_or_stop()
+            collect.assert_not_called()
+        w.demo = False
+        w.exit_demo.hide()
+        w.btn_wifi.show()
+        w.device_select.show()
+        w._clear_results()
+        _pump(self.qa, 40)
+        self.assertIsNone(w.page_measure.session)
+        self.assertLess(w.nav.geometry().bottom(), w.btn_wifi.geometry().top())
+
+    def test_measurement_worker_wireless_and_usb(self):
+        from tests.test_measurement import reading
+        w, page = self.win, self.win.page_measure
+        w.demo = False
+        w.adb_exe = "adb.exe"
+        w._config = {"devices": {"Test": {"typical": 5000, "cells": 1}}}
+        for serial, port in (("TESTUSB123", None), ("192.0.2.4:37812", 15037)):
+            w.serial, w.server_port = serial, port
+            w.devices = [{"state": "device", "serial": serial, "model": "Test"}]
+            page.reset()
+            with patch.object(charge, "collect", return_value=reading(0, device=w.devices[0])) as collect, \
+                    patch.object(charge, "save_history") as save:
+                page.run_or_stop()
+                for _ in range(30):
+                    _pump(self.qa, 15)
+                    if page.session.first:
+                        break
+                self.assertTrue(page.session.first)
+                self.assertFalse(w.device_select.isEnabled())
+                self.assertTrue(collect.call_args.kwargs["measurement"])
+                self.assertEqual(collect.call_args.args[0].server_port, port)
+                self.assertEqual(collect.call_args.args[0].serial, serial)
+                w.page_mon.start()
+                self.assertIsNone(w.page_mon.worker)
+                for i in range(1, 121):
+                    page.on_sample(reading(i, device=w.devices[0]))
+                page.run_or_stop()
+                for _ in range(30):
+                    _pump(self.qa, 15)
+                    if page.worker is None:
+                        break
+                self.assertIsNone(page.worker)
+                self.assertTrue(w.device_select.isEnabled())
+                self.assertEqual(page.session.health, 90)
+                save.assert_not_called()
 
     def test_demo_not_collecting_or_saving(self):
         with patch.object(charge,"save_config") as save,patch.object(charge,"collect") as collect:
