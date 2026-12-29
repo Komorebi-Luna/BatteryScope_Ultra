@@ -287,7 +287,7 @@ class Desktop(unittest.TestCase):
 
     def test_small_screen_nav(self):
         w = self.win
-        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.2")
+        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.3")
         self.assertEqual(w.dash_scroll.horizontalScrollBar().maximum(),0)
         guide_titles = [label.text() for label in w.page_dash.findChildren(self.app.QLabel)]
         self.assertIn("USB 调试", guide_titles)
@@ -397,12 +397,24 @@ class Desktop(unittest.TestCase):
                 self.assertIsNone(w.page_mon.worker)
                 for i in range(1, 121):
                     page.on_sample(reading(i, device=w.devices[0]))
-                page.run_or_stop()
-                for _ in range(30):
-                    _pump(self.qa, 15)
-                    if page.worker is None:
-                        break
-                self.assertIsNone(page.worker)
+                self.assertTrue(page.save.isEnabled())
+                self.assertIn("90.0%", page.stats[4].text())
+                self.assertEqual(page.save.text(), "结束并保存")
+                with tempfile.TemporaryDirectory() as tmp, patch.object(charge, "DATA_DIR", Path(tmp)):
+                    if port:
+                        page.save.click()
+                    else:
+                        page.run_or_stop()
+                    for _ in range(30):
+                        _pump(self.qa, 15)
+                        if page.worker is None:
+                            break
+                    self.assertIsNone(page.worker)
+                    self.assertEqual(len(charge.measurement_results(page.session)), int(bool(port)))
+                    if port:
+                        self.assertEqual(page.save.text(), "已保存")
+                        self.assertFalse(page.save.isEnabled())
+                        self.assertIn("1 次", page.stats[4].text())
                 self.assertTrue(w.device_select.isEnabled())
                 self.assertEqual(page.session.health, 90)
                 save.assert_not_called()

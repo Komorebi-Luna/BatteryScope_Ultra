@@ -27,7 +27,7 @@ Qt Virtual Keyboard（GPLv3）、Qt PDF / PDFium、Qt QML/Quick 及其依赖、`
 ## 3. Qt / PySide6 LGPL-3.0 合规与替换方式
 
 - 本项目未修改 Qt/PySide6/Shiboken6 源码或二进制。
-- 正式包为 **PyInstaller onedir**：`BatteryScope_Ultra_V4.2.exe` 与 `_internal/` 内的 Qt/PySide6 动态库分离存放，用户可替换动态库并调试修改。替换与重建步骤见 [SOURCE_CODE.md](SOURCE_CODE.md)。
+- 正式包为 **PyInstaller onedir**：`BatteryScope_Ultra_V4.3.exe` 与 `_internal/` 内的 Qt/PySide6 动态库分离存放，用户可替换动态库并调试修改。替换与重建步骤见 [SOURCE_CODE.md](SOURCE_CODE.md)。
 - 完整 LGPLv3 与 GPLv3 文本见 `LICENSES/LGPL-3.0.txt`、`LICENSES/GPL-3.0.txt`；Qt 声明见 `LICENSES/Qt-LGPLv3-NOTICE.txt`。源码获取方式见 [SOURCE_CODE.md](SOURCE_CODE.md)。
 
 ## 4. ADB / Android Platform-Tools

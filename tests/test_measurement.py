@@ -34,14 +34,20 @@ class Measurement(TestCase):
         s = charge.ChargeSession(5000)
         for i in range(120):
             s.add(reading(i, current_a=-1.8, system_soh=100, charge_full_mah=5000))
-            self.assertIsNone(s.health)
+            if i < 18:
+                self.assertIsNone(s.health)
+            else:
+                self.assertAlmostEqual(s.health, 90)
+                self.assertEqual(s.preview, i < 60)
+                self.assertEqual(s.eligible, i >= 60)
         s.add(reading(120, current_a=-1.8))
         self.assertEqual((s.net, s.capacity, s.health), (900, 4500, 90))
         self.assertEqual(s.curve()[-1], (1800, 900))
         fast = charge.ChargeSession(5000)
         for i in range(121):
             fast.add(reading(i, ts=i * .5))
-        self.assertIsNone(fast.health)
+        self.assertTrue(fast.preview)
+        self.assertFalse(fast.eligible)
 
     def test_signed_current_and_counter_fallback(self):
         for amps in (-1.8, 1.8):
@@ -66,7 +72,7 @@ class Measurement(TestCase):
         for basis in (0, None, float("nan"), 100001):
             with self.assertRaises(ValueError):
                 charge.ChargeSession(basis)
-        for kwargs in ({"charge_counter_mah": None}, {"level_pct": 85}, {"status_code": 3},
+        for kwargs in ({"charge_counter_mah": None}, {"level_pct": 98}, {"status_code": 3},
                        {"simulated": True}, {"charge_counter_mah": None, "current_a": 1, "current_estimated": True}):
             s = charge.ChargeSession(5000)
             s.add(reading(0, **kwargs))
@@ -101,6 +107,87 @@ class Measurement(TestCase):
         self.assertAlmostEqual(s.health, 90)
         self.assertEqual(s.curve()[-1][1], 900)
 
+
+    def test_single_run_fast_preview_then_save(self):
+        s = charge.ChargeSession(5000)
+        for i in range(61):
+            s.add(reading(i, ts=3*i, current_a=9))
+            if i == 18:
+                self.assertEqual(s.quality, "快速初估")
+                self.assertAlmostEqual(s.health, 90)
+                self.assertFalse(s.eligible)
+                self.assertIn("7 个百分点", s.remaining)
+        self.assertEqual(s.quality, "双路吻合")
+        self.assertTrue(s.eligible)
+        self.assertEqual(s.fit_count, 15)
+        short = charge.ChargeSession(5000)
+        for i in range(19):
+            short.add(reading(i, ts=i))
+        self.assertIsNone(short.health)
+        self.assertIn("12 秒", short.remaining)
+
+    def test_dual_cell_two_rates_aligned_without_scaling_counter(self):
+        # Synthetic charge taper. A counter and current can be in different units per cell.
+        s = charge.ChargeSession(5000, cells=2)
+        for i in range(601):
+            q = 3.6*i if i <= 300 else 1080 + 1.8*(i-300)
+            s.add(reading(i, ts=i*3, level_pct=20+round(q/45),
+                          current_a=-(2.16 if i < 300 else 1.08),
+                          charge_counter_mah=900+q))
+        self.assertTrue(s.eligible)
+        self.assertEqual((s.factor, s.current_factor), (1, 2))
+        self.assertAlmostEqual(s.raw_disagreement, 50, delta=0.1)
+        self.assertLess(s.disagreement, 0.2)
+        self.assertEqual(s.net, 1620)
+        self.assertAlmostEqual(s.health, 90, delta=0.5)
+        self.assertAlmostEqual(s.curve(s.CURRENT)[-1][1], s.current_net)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"aligned.csv"
+            s.export_csv(path)
+            row = list(csv.DictReader(path.read_text(encoding="utf-8-sig").splitlines()))[-1]
+            self.assertEqual(row["电流倍率"], "2")
+            self.assertAlmostEqual(float(row["原始双路差异_pct"]), 50, delta=0.1)
+            self.assertEqual(float(row["电流_A"]), -1.08)
+
+    def test_synthetic_taper_and_full_charge_reference(self):
+        # A synthetic two-rate trace with different pack and cell current scales.
+        session = charge.ChargeSession(5400, cells=2)
+        for i in range(586):
+            slope = 2100 / 292 if i < 292 else 648 / 293
+            net = 2100 / 292 * min(i, 292) + 648 / 293 * max(0, i-292)
+            session.add(reading(i, ts=i*3, level_pct=38 + round(net*58/2748),
+                                charge_counter_mah=1800+net, current_a=-slope*1.2*0.499))
+            if i == 36:
+                self.assertTrue(session.preview)
+                self.assertFalse(session.eligible)
+        self.assertEqual(session.gain, 58)
+        self.assertEqual(session.net, 2748)
+        self.assertAlmostEqual(session.raw_disagreement, 50.1, delta=0.1)
+        self.assertLess(session.disagreement, 1)
+        self.assertAlmostEqual(session.capacity, 2748/0.58, delta=10)
+        self.assertAlmostEqual(session.health, 4700/54, delta=1)
+        self.assertTrue(session.eligible)
+
+    def test_opposite_reporting_and_no_double_scaling(self):
+        for amps, expected in ((1.8, 1), (0.9, 2)):
+            s = charge.ChargeSession(5000, cells=2, factor=2)
+            for i in range(121):
+                s.add(reading(i, charge_counter_mah=450+i*3.75, current_a=amps))
+            self.assertEqual(s.current_factor, expected)
+            self.assertAlmostEqual(s.health, 90)
+            self.assertAlmostEqual(s.disagreement, 0)
+            self.assertEqual(s.aligned, expected==1)
+
+    def test_no_auto_alignment_on_single_cell_or_coincidental_ratio(self):
+        for cells, switched in ((1, False), (2, True)):
+            s = charge.ChargeSession(5000, cells=cells)
+            for i in range(121):
+                amps = (0.45 if i < 60 else 1.35) if switched else 0.9
+                s.add(reading(i, current_a=amps))
+            self.assertFalse(s.aligned)
+            self.assertAlmostEqual(s.raw_disagreement, 50, delta=1)
+            self.assertIsNone(s.health)
+            self.assertFalse(s.eligible)
 
     def test_disagreement_blocks_estimate_even_with_good_counter(self):
         s = charge.ChargeSession(5000)
@@ -157,13 +244,15 @@ class Measurement(TestCase):
             s.add(reading(241))
             self.assertEqual(s.count, 241)
         s = charge.ChargeSession(5000, target=80)
-        s.add(reading(0, level_pct=65))
+        s.add(reading(0, level_pct=78))
         self.assertTrue(s.stop_reason)
         self.assertEqual(s.count, 0)
         sparse = charge.ChargeSession(5000)
         for i in range(21):
             sparse.add(reading(i, level_pct=20+i, charge_counter_mah=None, current_a=10.8))
-        self.assertIsNone(sparse.health)
+        self.assertTrue(sparse.preview)
+        self.assertFalse(sparse.eligible)
+        self.assertIn("间隔", sparse.warning)
 
     def test_thermal_warning_and_stop(self):
         s = charge.ChargeSession(5000)

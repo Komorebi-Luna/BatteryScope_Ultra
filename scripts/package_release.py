@@ -10,9 +10,9 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = "BatteryScope_Ultra_V4.2"
+APP = "BatteryScope_Ultra_V4.3"
 EXE = APP + ".exe"
-PREFIX = "BatteryScope Ultra V4.2/"
+PREFIX = "BatteryScope Ultra V4.3/"
 SRC = ROOT / "dist" / APP
 OUT = ROOT / "release" / (APP + "_Windows_x64.zip")
 DOCS = {"LICENSE", "README.md", "使用说明.txt", "更新日志.txt", "SOURCE_CODE.md",
@@ -62,7 +62,7 @@ def validate(names: list[str]) -> None:
         if name not in DOCS | NOTICES | {EXE} and not name.startswith(("docs/", "_internal/")):
             raise ValueError(f"Unexpected top-level entry: {name}")
     needed = DOCS | NOTICES | {EXE, "docs/PROVENANCE.md", "docs/THIRD_PARTY_INVENTORY.md",
-        "docs/CHANGELOG-V4.0.md", "docs/CHANGELOG-V4.1.md", "docs/CHANGELOG-V4.2.md",
+        "docs/CHANGELOG-V4.0.md", "docs/CHANGELOG-V4.1.md", "docs/CHANGELOG-V4.2.md", "docs/CHANGELOG-V4.3.md",
         "docs/screenshots/monitor.png", "docs/screenshots/capacity-ai-search.png",
         "docs/screenshots/history-confidence.png", "docs/screenshots/charge-session.png",
         "_internal/python313.dll",

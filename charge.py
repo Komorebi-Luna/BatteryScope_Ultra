@@ -1934,21 +1934,28 @@ def charge_sample(record, now):
 class ChargeSession:
     """单次连续测容。电荷计和电流积分始终各自从起点计算，不拼接累计量。"""
 
-    MIN_GAIN = 20
-    MIN_SECONDS = 120
-    MIN_SAMPLES = 30
+    MIN_GAIN = 3
+    MIN_SECONDS = 30
+    MIN_SAMPLES = 10
+    SAVE_GAIN = 10
+    SAVE_SECONDS = 120
+    SAVE_SAMPLES = 30
     MAX_GAP = 20
     MAX_DURATION = 12 * 3600
     COUNTER = "电量计差值"
     CURRENT = "电流积分"
 
-    def __init__(self, basis, factor=1, *, target=100, basis_kind="典型"):
+    def __init__(self, basis, factor=1, *, target=100, basis_kind="典型", cells=1):
         if not 100 <= (_positive_finite(basis) or 0) <= 100000 or factor not in (1, 2):
             raise ValueError("请核对容量基准与电量计倍率")
         if target not in (80, 90, 100) or basis_kind not in ("典型", "额定"):
             raise ValueError("请核对测容目标和容量口径")
         self.basis = float(basis)
         self.basis_kind = basis_kind
+        self.cells = normalize_cells(cells)
+        self.current_factor = factor
+        self.raw_disagreement = None
+        self.preview = False
         self.factor = factor
         self.target = target
         self.run_id = os.urandom(12).hex()
@@ -1976,15 +1983,64 @@ class ChargeSession:
 
     @property
     def eligible(self):
-        return (self.health is not None and not self.warning and self.gain >= 40
-                and self.elapsed >= 600 and (not self.stop_reason or self.complete))
+        return (self.health is not None and not self.preview and not self.warning
+                and (not self.stop_reason or self.complete))
+
+    @property
+    def aligned(self):
+        return self.current_factor != self.factor
+
+    @property
+    def remaining(self):
+        """即时反馈只列出仍需满足的条件，避免显示无依据的剩余时间。"""
+        later = self.preview
+        gain = self.SAVE_GAIN if later else self.MIN_GAIN
+        seconds = self.SAVE_SECONDS if later else self.MIN_SECONDS
+        samples = self.SAVE_SAMPLES if later else self.MIN_SAMPLES
+        steps = []
+        if self.gain < gain:
+            steps.append(f"电量再升 {gain-self.gain:g} 个百分点")
+        if self.elapsed < seconds:
+            steps.append(f"再充 {math.ceil(seconds-self.elapsed)} 秒")
+        if self.count < samples:
+            steps.append(f"再采 {samples-self.count} 次")
+        return "，".join(steps)
+
+    def _compare(self, independent, current_valid):
+        """Only compare like units. Do not infer the counter scale or change the primary estimate."""
+        self.disagreement = self.raw_disagreement = None
+        self.current_factor = self.factor
+        if not (independent and self._counter_ok and current_valid and self.counter_net > 0
+                and self.gain >= self.MIN_GAIN):
+            return
+        counter, current = self.counter_net, self.current_net
+        self.raw_disagreement = abs(counter - current) / max(counter, current) * 100
+        self.disagreement = self.raw_disagreement
+        if self.cells != 2 or self.raw_disagreement < 15:
+            return
+        # ×1 代表电量计已合计，只有电流可能需 ×2。×2 则检查电流是否已经合计。
+        alternative = 2 if self.factor == 1 else 1
+        corrected = self._integral * self._direction * alternative
+        if abs(corrected / counter - 1) > 0.06 or len(self._edges) < 3:
+            return
+        # Three non-overlapping charge windows guard against coincidental whole-run ratios.
+        n = self.count - 1
+        for i in range(3):
+            a, b = self._points[n*i//3], self._points[n*(i+1)//3]
+            dq = (b[5] - a[5]) * self.factor
+            di = (b[6] - a[6]) * self._direction * alternative
+            if dq <= 0 or di <= 0 or abs(di/dq - 1) > 0.12:
+                return
+        self.current_factor = alternative
+        self.current_net = corrected
+        self.disagreement = abs(counter - corrected) / max(counter, corrected) * 100
 
     def curve(self, method=None):
         # Keep every original point for CSV. Thin only the visible line, preserving its end.
         counter = (method or self.method) == self.COUNTER
         step = max(1, math.ceil(self.count / 1500))
         rows = self._points[:-1:step] + self._points[-1:]
-        return [(row[0], (row[5] if counter else row[6] * self._direction) * self.factor)
+        return [(row[0], row[5] * self.factor if counter else row[6] * self._direction * self.current_factor)
                 for row in rows]
 
     def _observe(self, sample, prev, dt, step, counter, amps):
@@ -2019,7 +2075,8 @@ class ChargeSession:
         self._fit_key = key
         column = 1 if use_counter else 2
         scale = 100 * self.factor * (1 if use_counter else self._direction)
-        span = max(10, int(self.gain) / 2)
+        # Short estimates are deliberately provisional. Keep the original long-span fit.
+        span = max(2, int(self.gain) / 2)
         slopes = []
         for i, end in enumerate(self._edges):
             for j in range(i):
@@ -2030,7 +2087,7 @@ class ChargeSession:
                 slopes.append((end[column] - start[column]) * scale / ds)
         self.fit_count = len(slopes)
         self._fit_value = self.spread = None
-        if len(slopes) >= 10:
+        if slopes:
             slopes.sort()
             self._fit_value = median(slopes)
             if self._fit_value > 0:
@@ -2041,6 +2098,7 @@ class ChargeSession:
     def _evaluate(self, use_counter, independent, current_valid):
         self.capacity = self.health = None
         self.quality = "采集中"
+        self.preview = False
         self.warning = ""
         if self.gain < self.MIN_GAIN or self.elapsed < self.MIN_SECONDS or self.count < self.MIN_SAMPLES:
             return
@@ -2053,20 +2111,26 @@ class ChargeSession:
             self.warning = "电流过小或正负交替频繁，无法确认净充电方向。"
             return
         if self.disagreement is not None and self.disagreement >= 15:
-            self.warning = "电量计与电流积分相差过大，请核对电芯口径和电流单位后复测。"
+            q = self.counter_net * 100 / self.gain
+            i = self.current_net * 100 / self.gain
+            self.warning = f"两路冲突，整段折算分别约 {q:.0f} 和 {i:.0f} mAh。请核对电芯和倍率。"
             return
         if capacity is None:
-            self.warning = "有效的电量变化区间太少，请继续充电或换更长的区间复测。"
+            self.warning = "等待更多电量变化，暂时无法估算。"
             return
         health = capacity / self.basis * 100
         if not 20 <= health <= 120 or self.net <= 0:
             self.warning = "估算超出合理范围，请核对容量基准、电芯口径和手机读数。"
             return
-        endpoint_error = abs(self.net * 100 / self.gain / capacity - 1) * 100
+        # Endpoints may each be partial SOC buckets. Only penalize error outside ±1 pp.
+        expected_gain = self.net * 100 / capacity
+        endpoint_error = max(0, abs(expected_gain-self.gain) - 1) / self.gain * 100
         if self.spread >= 20 or endpoint_error >= 15:
             self.warning = "不同充电区间的结果波动过大，建议息屏后重新测量。"
             return
         self.capacity, self.health = capacity, health
+        self.preview = (self.gain < self.SAVE_GAIN or self.elapsed < self.SAVE_SECONDS
+                        or self.count < self.SAVE_SAMPLES or self.fit_count < 10)
         if health > 105:
             self.warning = "估算超过 105%，请核对基准和电芯口径后复测。"
         elif self.peak_temp is not None and self.peak_temp >= 40:
@@ -2079,8 +2143,10 @@ class ChargeSession:
             self.warning = "电流单位由系统读数推定，建议核实单位后复测。"
         if self.warning:
             self.quality = "仅供参考"
-        elif self.gain < 40 or self.elapsed < 600:
-            self.quality = "短区间"
+        elif self.preview:
+            self.quality = "快速初估"
+        elif self.aligned:
+            self.quality = "倍率换算"
         else:
             self.quality = "双路吻合" if self.disagreement is not None else "单路稳定"
 
@@ -2158,12 +2224,10 @@ class ChargeSession:
         independent = (len(self._independent_levels) >= 3 and level - self._last_change <= 4)
         current_valid = (self._current_ok and self.current_net > 0
                          and abs(self._integral) >= 0.6 * self._absolute)
-        use_counter = self._counter_ok and (independent or self.gain < 4 or not current_valid)
+        use_counter = self._counter_ok and (independent or self.gain < self.MIN_GAIN or not current_valid)
         self.method = self.COUNTER if use_counter else self.CURRENT
         self.net = self.counter_net if use_counter else self.current_net
-        self.disagreement = None
-        if independent and self._counter_ok and current_valid and self.counter_net > 0 and self.gain >= 5:
-            self.disagreement = abs(self.counter_net - self.current_net) / max(self.counter_net, self.current_net) * 100
+        self._compare(independent, current_valid)
         self._evaluate(use_counter, independent, current_valid)
         if full or level >= self.target:
             self.complete = True
@@ -2182,17 +2246,20 @@ class ChargeSession:
         writer.writerow(["数据类型", "时间_s", "电量_pct", "温度_C", "计量值_mAh", "电流_A",
                          "电量计累计_mAh", "电流积分累计_mAh", "本轮采用", "倍率", "基准口径", "基准_mAh",
                          "目标_pct", "本轮状态", "本轮区间数", "本轮双路差异_pct", "本轮估算容量_mAh",
-                         "本轮估算健康度_pct", "提示"])
+                         "本轮估算健康度_pct", "提示", "电流倍率", "原始双路差异_pct", "快速初估"])
         label = "演示" if demo else "实测"
         status = "中断前数据" if interrupted or (self.stop_reason and not self.complete) else self.quality
         for elapsed, level, temp, counter, amps, delta, integral, has_counter, has_current in self._points:
             writer.writerow([label, round(elapsed, 3), level, temp, counter, amps,
                              round(delta * self.factor, 4) if has_counter else None,
-                             round(integral * self._direction * self.factor, 4) if has_current else None,
+                             round(integral * self._direction * self.current_factor, 4) if has_current else None,
                              self.method, self.factor, self.basis_kind, self.basis, self.target, status,
                              self.fit_count, round(self.disagreement, 2) if self.disagreement is not None else None,
                              round(self.capacity, 1) if self.capacity else None,
-                             round(self.health, 2) if self.health else None, self.stop_reason + self.warning])
+                             round(self.health, 2) if self.health else None, self.stop_reason + self.warning,
+                             self.current_factor,
+                             round(self.raw_disagreement, 2) if self.raw_disagreement is not None else None,
+                             "是" if self.preview else "否"])
         _write_text_atomic(dest, out.getvalue(), encoding="utf-8-sig")
 
 
@@ -2221,7 +2288,7 @@ def measurement_results(session, *, save=False):
         raise ValueError("复测文件格式异常，请检查本地数据。")
     if save and not any(row["id"] == session.run_id for row in rows):
         if not session.eligible:
-            raise ValueError("仅保存无异常、持续至少 10 分钟且电量上升至少 40 个百分点的结果。")
+            raise ValueError("需要电量上升 10 个百分点、2 分钟、30 次采样及 10 个有效区间，且无异常。")
         rows.append({"id": session.run_id, "date": datetime.now().strftime("%Y-%m-%d"),
                      "health": round(session.health, 3), "gain": session.gain})
         _write_text_atomic(path, json.dumps(rows[-5:], ensure_ascii=False, indent=2))
