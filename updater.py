@@ -26,14 +26,10 @@ HELPER_NAME = "BatteryScopeUpdater.exe"
 MANIFEST_URLS = (
     "https://raw.githubusercontent.com/Komorebi-Luna/BatteryScope_Ultra/main/update.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/Komorebi-Luna/BatteryScope_Ultra/main/update.json",
-    "https://ghfast.top/https://raw.githubusercontent.com/Komorebi-Luna/BatteryScope_Ultra/main/update.json",
 )
 MIRROR_PREFIXES = (
     "https://gh-proxy.com/",
-    "https://ghfast.top/",
     "https://ghproxy.net/",
-    "https://github.moeyy.xyz/",
-    "https://mirror.ghproxy.com/",
 )
 MAX_DOWNLOAD = 600 * 1024 * 1024
 MAX_EXTRACT = 900 * 1024 * 1024
@@ -310,6 +306,7 @@ def _check_github_api(current_version: str, *, timeout: float = 8.0) -> dict:
     target = dict(latest)
     target["notes"] = notes
     target["releases"] = releases
+    target["package"] = select_package(target, current_version)
     return {"latest": latest, "target": target, "releases": releases, "notes": notes}
 
 
@@ -349,8 +346,9 @@ def local_changelogs(docs_dir: Path, from_version: str | None, to_version: str) 
 
 
 def build_manifest(version: str, zip_path: Path, docs_dir: Path, *,
-                   published_at: str | None = None, name: str | None = None) -> dict:
-    """Create the small update.json published in the repository (served by CDNs and mirrors)."""
+                   published_at: str | None = None, name: str | None = None,
+                   deltas: list[dict] | None = None) -> dict:
+    """Create the small update.json published in the repository (served by mirrors)."""
     ver_parts = parse_version(version)
     if ver_parts is None:
         raise ValueError("invalid version")
@@ -362,7 +360,7 @@ def build_manifest(version: str, zip_path: Path, docs_dir: Path, *,
     changelogs = collect_doc_changelogs(docs_dir, ver)
     if not any(item["version"] == ver for item in changelogs):
         raise ValueError(f"missing docs/CHANGELOG-V{ver}.md")
-    return {
+    manifest = {
         "schema": 1,
         "repo": REPO,
         "version": ver,
@@ -374,6 +372,32 @@ def build_manifest(version: str, zip_path: Path, docs_dir: Path, *,
         "zip_sha256": sha256_file(zip_path),
         "changelogs": changelogs,
     }
+    if deltas:
+        manifest["deltas"] = deltas
+    return manifest
+
+
+def _clean_delta(item: dict, version: str) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    fp = parse_version(item.get("from"))
+    tp = parse_version(item.get("to") or version)
+    target = parse_version(version)
+    if fp is None or tp is None or target is None or tp != target or fp >= tp:
+        return None
+    try:
+        size = int(item.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    digest = str(item.get("sha256") or "").lower()
+    urls = []
+    for u in item.get("urls") or []:
+        text = str(u or "").strip()
+        if text.startswith("https://") and text not in urls:
+            urls.append(text)
+    if size <= 0 or not re.fullmatch(r"[0-9a-f]{64}", digest) or not urls:
+        return None
+    return {"from": format_version(fp), "to": format_version(tp), "size": size, "sha256": digest, "urls": urls}
 
 
 def normalize_manifest(data: dict) -> dict:
@@ -409,6 +433,11 @@ def normalize_manifest(data: dict) -> dict:
     if not any(item["version"] == version for item in changelogs):
         raise UpdateError("更新清单缺少完整更新日志")
     tag = f"v{version}"
+    deltas = []
+    for item in data.get("deltas") or []:
+        cleaned = _clean_delta(item, version)
+        if cleaned is not None:
+            deltas.append(cleaned)
     return {
         "version": version,
         "tag": tag,
@@ -419,6 +448,7 @@ def normalize_manifest(data: dict) -> dict:
         "zip_size": size,
         "zip_sha256": digest,
         "changelogs": changelogs,
+        "deltas": deltas,
     }
 
 
@@ -444,6 +474,34 @@ def manifest_release(manifest: dict) -> dict:
         "sums_asset": None,
         "changelog_asset": None,
         "zip_sha256": manifest["zip_sha256"],
+        "deltas": list(manifest.get("deltas") or []),
+    }
+
+
+def select_package(release: dict, current_version: str) -> dict:
+    """Choose a matching incremental package for current_version, else the full ZIP."""
+    cur = format_version(current_version) or str(current_version)
+    target = str(release.get("version") or "")
+    for delta in release.get("deltas") or []:
+        if str(delta.get("from")) == cur and str(delta.get("to")) == target:
+            return {
+                "kind": "delta", "from": cur, "to": target,
+                "size": int(delta.get("size") or 0),
+                "sha256": str(delta.get("sha256") or "").lower(),
+                "urls": list(delta.get("urls") or []),
+            }
+    asset = release.get("zip_asset") or (release.get("assets") or {}).get(release.get("zip_name", "")) or {}
+    urls = []
+    if asset.get("url"):
+        urls.append(asset["url"])
+    for u in release.get("download_urls") or []:
+        if u not in urls:
+            urls.append(u)
+    return {
+        "kind": "full", "from": cur, "to": target,
+        "size": int(asset.get("size") or 0),
+        "sha256": str(release.get("zip_sha256") or "").lower(),
+        "urls": urls,
     }
 
 
@@ -509,6 +567,7 @@ def check_for_update(current_version: str, *, timeout: float = 8.0) -> dict:
             return {"latest": latest, "target": None, "releases": [], "notes": [], "source": "manifest"}
         notes = notes_from_changelogs(manifest["changelogs"], current_version, latest["version"])
         target = dict(latest, notes=notes)
+        target["package"] = select_package(target, current_version)
         return {"latest": latest, "target": target, "releases": [], "notes": notes, "source": "manifest"}
     except UpdateError:
         pass
@@ -590,43 +649,62 @@ def cleanup_stale_updates() -> None:
 
 
 def _download_to(url: str, dest: Path, *, expected_size: int | None = None,
-                 progress=None, cancel=None, timeout: float = 30.0) -> Path:
+                 progress=None, cancel=None, timeout: float = 30.0, attempts: int = 3) -> Path:
+    """Stream download with long per-read timeout and Range resume; never fails at 8s."""
+    dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": _request_headers()["User-Agent"]})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
-            total = int(expected_size or resp.headers.get("Content-Length") or 0)
-            done = 0
-            while True:
-                if cancel is not None and cancel.is_set():
-                    raise UpdateCancelled("已取消更新")
-                chunk = resp.read(256 * 1024)
-                if not chunk:
-                    break
-                out.write(chunk)
-                done += len(chunk)
-                if done > MAX_DOWNLOAD:
-                    raise UpdateError("更新包超过大小限制")
-                if progress:
-                    progress(done, total)
-    except UpdateError:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    except Exception as exc:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise UpdateError("下载更新包失败，请检查网络后重试") from exc
-    if expected_size and tmp.stat().st_size != int(expected_size):
+    base_headers = {"User-Agent": _request_headers()["User-Agent"], "Cache-Control": "no-cache"}
+    target_size = int(expected_size) if expected_size else 0
+    if target_size and tmp.exists() and tmp.stat().st_size > target_size:
         tmp.unlink(missing_ok=True)
-        raise UpdateError("下载的更新包大小与发布信息不一致")
-    os.replace(tmp, dest)
-    return dest
+    last_err = None
+    for attempt in range(1, attempts + 1):
+        if cancel is not None and cancel.is_set():
+            raise UpdateCancelled("已取消更新")
+        offset = tmp.stat().st_size if tmp.exists() else 0
+        if target_size and offset == target_size:
+            os.replace(tmp, dest)
+            return dest
+        headers = dict(base_headers)
+        if offset > 0:
+            headers["Range"] = f"bytes={offset}-"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status = int(getattr(resp, "status", 200) or 200)
+                if offset > 0 and status == 206:
+                    mode = "ab"; done = offset
+                    total = target_size or (offset + int(resp.headers.get("Content-Length") or 0))
+                else:
+                    mode = "wb"; done = 0
+                    total = target_size or int(resp.headers.get("Content-Length") or 0)
+                with open(tmp, mode) as out:
+                    while True:
+                        if cancel is not None and cancel.is_set():
+                            raise UpdateCancelled("已取消更新")
+                        chunk = resp.read(32 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        done += len(chunk)
+                        if done > MAX_DOWNLOAD:
+                            raise UpdateError("更新包超过大小限制")
+                        if progress:
+                            progress(done, total)
+                if target_size and done != target_size:
+                    raise UpdateError("下载中断，文件不完整")
+                os.replace(tmp, dest)
+                return dest
+        except UpdateCancelled:
+            raise
+        except UpdateError as exc:
+            last_err = exc
+        except Exception as exc:
+            last_err = exc
+        if attempt < attempts:
+            time.sleep(1.2 * attempt)
+    raise UpdateError("下载更新包失败，请检查网络后重试") from last_err
 
 
 def parse_checksums(text: str) -> dict[str, str]:
@@ -646,6 +724,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _safe_rel_path(name: str) -> str:
+    rel = str(name or "").replace("\\", "/").strip("/")
+    if (not rel or rel.startswith("/") or re.match(r"^[A-Za-z]:", rel)
+            or any(part in ("", ".", "..") for part in rel.split("/"))):
+        raise UpdateError("更新包包含不安全的路径")
+    return rel
+
+
 def safe_extract_zip(zip_path: Path, dest: Path) -> Path:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -662,9 +748,7 @@ def safe_extract_zip(zip_path: Path, dest: Path) -> Path:
             if info.is_dir():
                 continue
             name = info.filename.replace("\\", "/")
-            if (not name or name.startswith("/") or re.match(r"^[A-Za-z]:", name)
-                    or any(part in ("", ".", "..") for part in name.split("/"))):
-                raise UpdateError("更新包包含不安全的路径")
+            _safe_rel_path(name)
             mode = (info.external_attr >> 16) & 0xFFFF
             if stat.S_ISLNK(mode):
                 raise UpdateError("更新包包含符号链接")
@@ -696,8 +780,106 @@ def find_package_root(extracted_dir: Path) -> Path:
     return matches[0]
 
 
+def _zip_relative_files(zip_path: Path) -> tuple[str, dict[str, bytes]]:
+    with zipfile.ZipFile(Path(zip_path)) as zf:
+        if zf.testzip() is not None:
+            raise UpdateError("安装包 CRC 校验失败")
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        roots = {i.filename.replace("\\", "/").split("/", 1)[0] for i in infos}
+        if len(roots) != 1:
+            raise UpdateError("安装包顶层目录结构异常")
+        root = next(iter(roots))
+        files = {}
+        for info in infos:
+            name = info.filename.replace("\\", "/")
+            if not name.startswith(root + "/"):
+                raise UpdateError("安装包路径异常")
+            rel = _safe_rel_path(name[len(root) + 1:])
+            files[rel] = zf.read(info)
+        return root, files
+
+
+def build_delta_package(old_zip: Path, new_zip: Path, from_version: str, to_version: str,
+                        out_zip: Path) -> dict:
+    """Create an overlay update ZIP containing only changed/added files (7 MB vs 42 MB full)."""
+    from_v = format_version(from_version)
+    to_v = format_version(to_version)
+    if not from_v or not to_v or not is_newer(to_v, from_v):
+        raise UpdateError("增量包版本信息无效")
+    old_root, old_files = _zip_relative_files(Path(old_zip))
+    new_root, new_files = _zip_relative_files(Path(new_zip))
+    if old_root != new_root:
+        raise UpdateError("新旧安装包顶层目录不一致，无法生成增量包")
+    removed = sorted(rel for rel in set(old_files) - set(new_files) if not rel.startswith("data/"))
+    entries = []
+    included: dict[str, bytes] = {}
+    for rel in sorted(new_files):
+        if rel.startswith("data/"):
+            continue
+        data = new_files[rel]
+        if rel in old_files and old_files[rel] == data:
+            continue
+        included[rel] = data
+        entries.append({"path": rel, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    if f"docs/CHANGELOG-V{to_v}.md" not in included:
+        raise UpdateError("新版本缺少更新日志文件，无法生成增量包")
+    delta_manifest = {
+        "schema": 1,
+        "from": from_v,
+        "to": to_v,
+        "files": entries,
+        "remove": removed,
+    }
+    out_zip = Path(out_zip)
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for rel, data in included.items():
+            zf.writestr(rel, data)
+        zf.writestr("delta_manifest.json", json.dumps(delta_manifest, ensure_ascii=False, indent=2))
+    return delta_manifest
+
+
+def _validate_delta_package(staging: Path, version: str, current_version: str) -> dict:
+    manifest_path = staging / "delta_manifest.json"
+    if not manifest_path.is_file():
+        raise UpdateError("增量更新包缺少清单文件")
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise UpdateError("增量更新包清单无法解析") from exc
+    if (not isinstance(data, dict) or data.get("schema") != 1
+            or str(data.get("from")) != format_version(current_version)
+            or str(data.get("to")) != format_version(version)):
+        raise UpdateError("增量更新包与当前版本不匹配")
+    expected = {}
+    for item in data.get("files") or []:
+        if not isinstance(item, dict):
+            raise UpdateError("增量包文件清单异常")
+        rel = _safe_rel_path(item.get("path"))
+        if rel == "delta_manifest.json":
+            raise UpdateError("增量包文件清单异常")
+        digest = str(item.get("sha256") or "").lower()
+        size = int(item.get("size") or 0)
+        p = staging / rel
+        if not p.is_file() or p.stat().st_size != size or sha256_file(p) != digest:
+            raise UpdateError(f"增量包文件校验失败：{rel}")
+        expected[rel] = digest
+    actual = {p.relative_to(staging).as_posix() for p in staging.rglob("*") if p.is_file() and p.name != "delta_manifest.json"}
+    if actual != set(expected):
+        raise UpdateError("增量包包含未在清单中的文件")
+    changelog = f"docs/CHANGELOG-V{format_version(version)}.md"
+    if changelog not in expected:
+        raise UpdateError("增量包缺少完整更新日志，已取消安装")
+    removals = []
+    for item in data.get("remove") or []:
+        removals.append(_safe_rel_path(item))
+    (staging / "_delta_remove.txt").write_text("\n".join(removals) + ("\n" if removals else ""), encoding="utf-8")
+    manifest_path.unlink(missing_ok=True)
+    return {"files": len(expected), "remove": removals}
+
+
 def download_candidates(url: str) -> list[str]:
-    """Return direct URL followed by GitHub release mirror routes, preserving order."""
+    """Return direct URL followed by working GitHub mirror routes."""
     urls = [url]
     if url.startswith("https://github.com/") or url.startswith("https://raw.githubusercontent.com/"):
         for prefix in MIRROR_PREFIXES:
@@ -709,85 +891,109 @@ def download_candidates(url: str) -> list[str]:
 
 def prepare_update(release: dict, current_version: str, *, base_dir: Path | None = None,
                    progress=None, status=None, cancel=None, run_self_test: bool = True) -> dict:
-    """Download, verify and stage a release; returns paths for the external updater helper."""
+    """Download, verify and stage a delta (preferred) or full release."""
     version = str(release.get("version") or "")
     if not version or not is_newer(version, current_version):
         raise UpdateError("没有可安装的新版本")
+    package = release.get("package") or select_package(release, current_version)
+    kind = str(package.get("kind") or "full")
+    is_delta = kind == "delta"
+    expected = str(package.get("sha256") or "").lower()
+    size = int(package.get("size") or 0)
+    urls = [u for u in (package.get("urls") or []) if isinstance(u, str) and u.startswith("https://")]
     zip_asset = release.get("zip_asset") or (release.get("assets") or {}).get(release.get("zip_name", ""))
-    if not zip_asset or not zip_asset.get("url"):
-        raise UpdateError("发布中缺少 Windows 安装包")
-    expected = str(release.get("zip_sha256") or "").lower()
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        sums_asset = release.get("sums_asset") or (release.get("assets") or {}).get("SHA256SUMS.txt")
-        if not sums_asset or not sums_asset.get("url"):
-            raise UpdateError("发布中缺少校验信息，无法校验更新包")
-        if status:
-            status("正在获取校验文件…")
-        checksums = parse_checksums(_get_text(sums_asset["url"], timeout=15))
-        expected = checksums.get(zip_asset["name"], "")
-        if not expected:
-            raise UpdateError("校验文件中缺少更新包记录")
+    if not is_delta:
+        if package.get("kind") != "full" or (not zip_asset or not zip_asset.get("url")):
+            raise UpdateError("发布中缺少 Windows 安装包")
+        zip_asset = package.get("zip_asset") or zip_asset
+        if not urls and zip_asset.get("url"):
+            urls = [zip_asset["url"]]
+        if not re.fullmatch(r"[0-9a-f]{64}", expected):
+            sums_asset = release.get("sums_asset") or (release.get("assets") or {}).get("SHA256SUMS.txt")
+            if not sums_asset or not sums_asset.get("url"):
+                raise UpdateError("发布中缺少校验信息，无法校验更新包")
+            if status:
+                status("正在获取校验文件…")
+            checksums = parse_checksums(_get_text(sums_asset["url"], timeout=20))
+            expected = checksums.get(zip_asset.get("name", ""), "")
+            if not expected:
+                raise UpdateError("校验文件中缺少更新包记录")
+        size = int(zip_asset.get("size") or size or 0)
+    if not urls:
+        raise UpdateError("发布中缺少可用的下载地址")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected) or size <= 0:
+        raise UpdateError("更新包校验信息无效")
     base = Path(base_dir) if base_dir else app_state_dir() / "updates" / version
     base.mkdir(parents=True, exist_ok=True)
-    zip_path = base / zip_asset["name"]
-    size = int(zip_asset.get("size") or 0)
+    zip_path = base / (f"BatteryScope_Ultra_V{version}_delta.zip" if is_delta
+                       else (release.get("zip_name") or f"BatteryScope_Ultra_V{version}_Windows_x64.zip"))
     reuse = False
-    if zip_path.is_file() and (not size or zip_path.stat().st_size == size):
-        if sha256_file(zip_path) == expected:
-            reuse = True
+    if zip_path.is_file() and zip_path.stat().st_size == size and sha256_file(zip_path) == expected:
+        reuse = True
     if reuse:
-        if progress and size:
+        if progress:
             progress(size, size)
     else:
-        candidates = download_candidates(zip_asset["url"])
+        candidates = []
+        for u in urls:
+            for c in download_candidates(u):
+                if c not in candidates:
+                    candidates.append(c)
+        label = "增量更新包" if is_delta else "更新包"
         last_error = None
         ok = False
+        part = zip_path.with_name(zip_path.name + ".part")
         for index, url in enumerate(candidates, 1):
             if cancel is not None and cancel.is_set():
                 raise UpdateCancelled("已取消更新")
             if status:
-                status(f"正在下载更新包…（线路 {index}/{len(candidates)}）")
+                status(f"正在下载{label}…（线路 {index}/{len(candidates)}）")
             try:
-                _download_to(url, zip_path, expected_size=size or None,
-                             progress=progress, cancel=cancel, timeout=8.0)
+                zip_path.unlink(missing_ok=True)
+                part.unlink(missing_ok=True)
+                _download_to(url, zip_path, expected_size=size or None, progress=progress,
+                             cancel=cancel, timeout=30.0, attempts=3)
             except UpdateCancelled:
                 raise
             except UpdateError as exc:
                 last_error = exc
-                try:
-                    zip_path.unlink()
-                except OSError:
-                    pass
                 continue
             if sha256_file(zip_path) == expected:
                 ok = True
                 break
             last_error = UpdateError("更新包 SHA-256 校验失败")
-            try:
-                zip_path.unlink()
-            except OSError:
-                pass
+            zip_path.unlink(missing_ok=True)
         if not ok:
             raise UpdateError(f"更新包下载失败：{last_error or '所有更新线路均不可用'}")
     if cancel is not None and cancel.is_set():
         raise UpdateCancelled("已取消更新")
     if status:
         status("正在校验 SHA-256…")
-    actual = sha256_file(zip_path)
-    if actual != expected:
-        try:
-            zip_path.unlink()
-        except OSError:
-            pass
+    if sha256_file(zip_path) != expected:
+        zip_path.unlink(missing_ok=True)
         raise UpdateError("更新包 SHA-256 校验失败，已删除下载文件")
     if cancel is not None and cancel.is_set():
         raise UpdateCancelled("已取消更新")
-    if status:
-        status("正在解压并检查更新包…")
-    staging = base / "staging"
+    staging = base / ("staging-delta" if is_delta else "staging")
     if staging.exists():
         shutil.rmtree(staging, ignore_errors=True)
+    if status:
+        status("正在解压并检查增量更新包…" if is_delta else "正在解压并检查更新包…")
     safe_extract_zip(zip_path, staging)
+    if is_delta:
+        info = _validate_delta_package(staging, version, current_version)
+        return {
+            "version": version,
+            "mode": "delta",
+            "from": format_version(current_version),
+            "to": version,
+            "staging": str(staging),
+            "exe": str(staging / APP_EXE_NAME),
+            "zip": str(zip_path),
+            "size": zip_path.stat().st_size,
+            "delta_files": info["files"],
+            "delta_remove": len(info["remove"]),
+        }
     root = find_package_root(staging)
     changelog = root / "docs" / f"CHANGELOG-V{version}.md"
     if not changelog.is_file() or changelog.stat().st_size < 20:
@@ -811,6 +1017,7 @@ def prepare_update(release: dict, current_version: str, *, base_dir: Path | None
         raise UpdateCancelled("已取消更新")
     return {
         "version": version,
+        "mode": "full",
         "staging": str(root),
         "exe": str(root / APP_EXE_NAME),
         "zip": str(zip_path),
@@ -830,11 +1037,12 @@ def stage_helper(helper_src: Path) -> Path:
 
 
 def launch_helper(helper: Path, *, pid: int, staging: Path, target: Path, backup: Path,
-                  log: Path, old_version: str, new_version: str) -> None:
+                  log: Path, old_version: str, new_version: str, mode: str = "full") -> None:
     if not Path(helper).is_file():
         raise UpdateError("更新组件不存在")
     args = [
-        str(helper), "--pid", str(int(pid)), "--staging", str(staging),
+        str(helper), "--mode", "delta" if mode == "delta" else "full",
+        "--pid", str(int(pid)), "--staging", str(staging),
         "--target", str(target), "--exe", APP_EXE_NAME, "--backup", str(backup),
         "--log", str(log), "--old-version", str(old_version), "--new-version", str(new_version),
     ]

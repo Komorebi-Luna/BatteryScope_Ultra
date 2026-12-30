@@ -287,7 +287,7 @@ class Desktop(unittest.TestCase):
 
     def test_small_screen_nav(self):
         w = self.win
-        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.3.3")
+        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.3.4")
         self.assertEqual(w.dash_scroll.horizontalScrollBar().maximum(),0)
         guide_titles = [label.text() for label in w.page_dash.findChildren(self.app.QLabel)]
         self.assertIn("USB 调试", guide_titles)

@@ -147,10 +147,10 @@ class UpdateCore(unittest.TestCase):
 
         def fake_text(url, timeout=8.0, limit=2_000_000):
             calls.append(url)
-            if "ghfast.top" in url:
-                return old          # simulate a CDN/mirror still serving the previous manifest
-            if "gh-proxy.com" in url or "raw.githubusercontent.com" in url:
+            if "gh-proxy.com" in url:
                 return new
+            if "raw.githubusercontent.com" in url:
+                return old          # simulate one mirror still serving the previous manifest
             raise updater.UpdateError("blocked")
 
         with patch.object(updater, "_get_text", side_effect=fake_text):
@@ -185,8 +185,9 @@ class UpdateCore(unittest.TestCase):
         url = "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/download/v4.3.2/BatteryScope_Ultra_V4.3.2_Windows_x64.zip"
         cands = updater.download_candidates(url)
         self.assertEqual(cands[0], url)
-        self.assertGreaterEqual(len(cands), 4)
+        self.assertGreaterEqual(len(cands), 3)
         self.assertTrue(any("gh-proxy.com" in c for c in cands))
+        self.assertTrue(any("ghproxy.net" in c for c in cands))
         self.assertTrue(all(c == url or c.endswith(url) for c in cands))
 
     def test_prepare_update_falls_back_between_download_routes(self):
@@ -312,6 +313,66 @@ class UpdateCore(unittest.TestCase):
             self.assertIsNone(info["from_version"])
 
 
+    def test_delta_package_build_validate_select_and_prepare(self):
+        import io
+        old_files = {
+            "BatteryScope Ultra/BatteryScope_Ultra.exe": b"old-exe",
+            "BatteryScope Ultra/_internal/app.pyd": b"old-app",
+            "BatteryScope Ultra/_internal/keep.dll": b"keep",
+            "BatteryScope Ultra/docs/CHANGELOG-V4.3.3.md": b"# old log",
+            "BatteryScope Ultra/obsolete.txt": b"remove-me",
+        }
+        new_files = {
+            "BatteryScope Ultra/BatteryScope_Ultra.exe": b"new-exe",
+            "BatteryScope Ultra/_internal/app.pyd": b"new-app",
+            "BatteryScope Ultra/_internal/keep.dll": b"keep",
+            "BatteryScope Ultra/_internal/added.dll": b"added",
+            "BatteryScope Ultra/docs/CHANGELOG-V4.3.3.md": b"# old log",
+            "BatteryScope Ultra/docs/CHANGELOG-V4.3.4.md": "# BatteryScope Ultra V4.3.4 更新日志\n\n- delta test".encode("utf-8"),
+        }
+        def mk(path, files):
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+                for k, v in files.items(): zf.writestr(k, v)
+        old_zip, new_zip, delta_zip = self.root/"old.zip", self.root/"new.zip", self.root/"delta.zip"
+        mk(old_zip, old_files); mk(new_zip, new_files)
+        dm = updater.build_delta_package(old_zip, new_zip, "4.3.3", "4.3.4", delta_zip)
+        self.assertEqual(dm["from"], "4.3.3"); self.assertEqual(dm["to"], "4.3.4")
+        paths = [f["path"] for f in dm["files"]]
+        self.assertIn("BatteryScope_Ultra.exe", paths)
+        self.assertIn("_internal/app.pyd", paths)
+        self.assertIn("_internal/added.dll", paths)
+        self.assertIn("docs/CHANGELOG-V4.3.4.md", paths)
+        self.assertNotIn("_internal/keep.dll", paths)
+        self.assertEqual(dm["remove"], ["obsolete.txt"])
+        dsha, dsize = updater.sha256_file(delta_zip), delta_zip.stat().st_size
+        release = {"version": "4.3.4", "zip_name": "BatteryScope_Ultra_V4.3.4_Windows_x64.zip",
+                   "zip_asset": {"name": "BatteryScope_Ultra_V4.3.4_Windows_x64.zip", "size": new_zip.stat().st_size,
+                                 "url": "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/download/v4.3.4/BatteryScope_Ultra_V4.3.4_Windows_x64.zip"},
+                   "zip_sha256": updater.sha256_file(new_zip),
+                   "deltas": [{"from": "4.3.3", "to": "4.3.4", "size": dsize, "sha256": dsha,
+                               "urls": ["https://cdn.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@assets-v4.3.4/update.zip"]}]}
+        pkg_delta = updater.select_package(release, "4.3.3")
+        self.assertEqual(pkg_delta["kind"], "delta"); self.assertEqual(pkg_delta["size"], dsize)
+        pkg_full = updater.select_package(release, "4.3.2")
+        self.assertEqual(pkg_full["kind"], "full")
+        def fake_download(url, dest, **kw):
+            dest.write_bytes(delta_zip.read_bytes()); return dest
+        with patch.object(updater, "_download_to", side_effect=fake_download):
+            prep = updater.prepare_update(release, "4.3.3", base_dir=self.root/"upd", run_self_test=False)
+        self.assertEqual(prep["mode"], "delta"); self.assertEqual(prep["from"], "4.3.3")
+        stg = Path(prep["staging"])
+        self.assertTrue((stg/"BatteryScope_Ultra.exe").is_file())
+        self.assertTrue((stg/"_internal"/"added.dll").is_file())
+        self.assertFalse((stg/"_internal"/"keep.dll").exists())
+        self.assertFalse((stg/"delta_manifest.json").exists())
+        self.assertEqual((stg/"_delta_remove.txt").read_text(encoding="utf-8").strip(), "obsolete.txt")
+        # tampered delta file must be rejected
+        with patch.object(updater, "_download_to", side_effect=fake_download):
+            bad = dict(release, deltas=[dict(release["deltas"][0], sha256="0"*64)])
+            with self.assertRaises(updater.UpdateError):
+                updater.prepare_update(bad, "4.3.3", base_dir=self.root/"upd2", run_self_test=False)
+
+
 @unittest.skipUnless(HAS_PYSIDE6, "requires Qt")
 class UpdateUi(unittest.TestCase):
     @classmethod
@@ -326,7 +387,10 @@ class UpdateUi(unittest.TestCase):
         notes = [
             {"version": "4.3.2", "text": "# BatteryScope Ultra V4.3.2 更新日志\n\n- 第一条完整内容\n- 第二条完整内容"},
         ]
-        target = {"version": "4.3.2", "notes": notes, "zip_asset": {"size": 42_000_000},
+        target = {"version": "4.3.2", "notes": notes,
+                  "package": {"kind": "delta", "from": "4.3.1", "to": "4.3.2", "size": 7_000_000,
+                              "sha256": "a" * 64, "urls": ["https://example.invalid/delta.zip"]},
+                  "zip_asset": {"size": 42_000_000},
                   "html_url": "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/tag/v4.3.2"}
         dlg = self.app.UpdateDialog(mode="prompt", current_version="4.3.1", target=target)
         try:
@@ -335,6 +399,9 @@ class UpdateUi(unittest.TestCase):
             self.assertIn("第二条完整内容", text)
             self.assertIn("立即更新", dlg.btn_update.text())
             self.assertIn("跳过此版本", dlg.btn_skip.text())
+            self.assertTrue(dlg.is_delta)
+            labels = [w.text() for w in dlg.findChildren(self.app.QLabel)]
+            self.assertTrue(any("增量更新 6.7 MB" in t for t in labels), labels)
             dlg.btn_skip.click()
             self.assertEqual(dlg.choice, "skip")
         finally:
@@ -374,7 +441,7 @@ class UpdateUi(unittest.TestCase):
             btn = win.btn_update_side
             self.assertIsNotNone(btn)
             self.assertTrue(btn.isVisible())
-            self.assertEqual(btn._version, "4.3.3")
+            self.assertEqual(btn._version, self.app.APP_VERSION)
             self.assertFalse(btn._busy)
             win._set_update_ui("发现新版本 V4.3.4。", ("发现新版本", self.app.theme.ACCENT))
             win.update_latest = {"version": "4.3.4"}

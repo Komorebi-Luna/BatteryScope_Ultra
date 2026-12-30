@@ -98,7 +98,7 @@ from ui import charts, report as report_mod, theme
 from ui.charts import LineChart, RatingBar
 from ui.optics import DeepGlass, HealthDial, PhoneArt, liquid_selector
 
-APP_VERSION = "4.3.3"
+APP_VERSION = "4.3.4"
 AI_SEARCH_ENDPOINT = "https://www.qianwen.com/"
 
 SOURCE_LABEL = {
@@ -4785,6 +4785,7 @@ class UpdateDialog(GlassDialog):
         self.target = target or {}
         self.info = info or {}
         notes = []
+        self.is_delta = False
         reason = str(self.info.get("reason") or "")
         old_ver = None
         size_bytes = 0
@@ -4796,12 +4797,17 @@ class UpdateDialog(GlassDialog):
             if not notes and self.target.get("body"):
                 notes = [{"version": ver, "text": str(self.target.get("body"))}]
             heading = f"发现新版本 · BatteryScope Ultra V{ver}"
-            size_bytes = int((self.target.get("zip_asset") or {}).get("size") or 0)
+            pkg = self.target.get("package") or {}
+            self.is_delta = pkg.get("kind") == "delta"
+            size_bytes = int(pkg.get("size") or (self.target.get("zip_asset") or {}).get("size") or 0)
             subtitle = "完整更新日志已就绪；确认后自动下载、校验并原位覆盖安装，保留 data 与本机记录。"
             pill_text, pill_color = "发现新版本", theme.ACCENT
             badge_icon, badge_c1, badge_c2 = "spark", "#5A6CF6", "#9A6DF7"
-            meta_hint = "完整更新日志 · 无需访问 GitHub 或配置代理"
-            footer_note = "点击「立即更新」后会自动下载并校验安装包，退出并通过更新助手在原目录覆盖程序文件；失败会自动恢复旧版本。"
+            meta_hint = ("完整更新日志 · 增量更新仅下载变化文件，无需访问 GitHub 或配置代理"
+                         if self.is_delta else "完整更新日志 · 无需访问 GitHub 或配置代理")
+            footer_note = ("点击「立即更新」后仅下载变化的文件并校验，更新助手只替换这些文件，保留其余运行库与 data/；失败自动回滚旧版本。"
+                           if self.is_delta else
+                           "点击「立即更新」后会自动下载并校验安装包，退出并通过更新助手在原目录覆盖程序文件；失败会自动恢复旧版本。")
             self.release_url = str(self.target.get("html_url") or
                                    f"https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/tag/v{ver}")
             win_title = f"发现新版本 · BatteryScope Ultra V{ver}"
@@ -4901,7 +4907,8 @@ class UpdateDialog(GlassDialog):
         vrow.addWidget(ver_chip(f"V{self.version}", True))
         vrow.addStretch(1)
         if mode == "prompt" and size_bytes:
-            size_lbl = QLabel(f"安装包 {size_bytes / 1048576:.1f} MB")
+            size_lbl = QLabel((f"增量更新 {size_bytes / 1048576:.1f} MB" if self.is_delta
+                               else f"安装包 {size_bytes / 1048576:.1f} MB"))
             size_lbl.setStyleSheet(
                 f"color:{theme.ACCENT};background:rgba(90,108,246,0.10);"
                 "border:1px solid rgba(90,108,246,0.24);border-radius:10px;"
@@ -5050,7 +5057,7 @@ class UpdateProgressDialog(GlassDialog):
         self.detail = text_label("", "Muted")
         self.detail.setStyleSheet(f"color:{theme.MUT};font-size:11.5px;")
         lay.addWidget(self.detail)
-        note = text_label("更新期间请保持网络连接。校验或启动失败时会自动恢复旧版本；data 目录不会删除。", "Muted")
+        note = text_label("更新期间请保持网络连接，支持断点续传。校验或自检失败时会自动恢复旧版本；data 目录不会删除。", "Muted")
         note.setWordWrap(True)
         note.setStyleSheet(f"color:{theme.MUT};font-size:11.2px;line-height:150%;")
         lay.addWidget(note)
@@ -6176,7 +6183,8 @@ class MainWindow(QMainWindow):
             log.parent.mkdir(parents=True, exist_ok=True)
             updater.launch_helper(helper, pid=os.getpid(), staging=Path(prep["staging"]),
                                   target=target_dir, backup=backup, log=log,
-                                  old_version=self.app_version, new_version=prep["version"])
+                                  old_version=self.app_version, new_version=prep["version"],
+                                  mode=str(prep.get("mode") or "full"))
         except Exception as exc:
             updater.clear_pending_update()
             self._set_update_ui(f"启动更新失败：{exc}", ("更新失败", theme.WARN_DEEP))
