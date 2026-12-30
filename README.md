@@ -1,4 +1,4 @@
-# BatteryScope Ultra V4.3
+# BatteryScope Ultra V4.3.1
 
 **Windows 桌面端 Android 电池健康度与充电功率观测工具**：通过已授权的 ADB（USB 调试或无线调试）只读采集电池信息，测量满充容量、健康度、厂商 SOH，并显示实时充电功率曲线、导出检测报告。
 
@@ -13,8 +13,8 @@
 
 请到本仓库的 **Releases** 页面下载最新 Windows 发布包：
 
-- 文件名：`BatteryScope_Ultra_V4.3_Windows_x64.zip`
-- 解压后得到 `BatteryScope Ultra V4.3/` 目录，双击其中的 `BatteryScope_Ultra_V4.3.exe` 即可运行
+- 文件名：`BatteryScope_Ultra_V4.3.1_Windows_x64.zip`
+- 解压后得到 `BatteryScope Ultra V4.3.1/` 目录，双击其中的 `BatteryScope_Ultra_V4.3.1.exe` 即可运行
 - 系统要求：Windows 10（1809 及以上）/ Windows 11 x64。若电脑缺少微软 Visual C++ v14 x64 运行库，请先安装微软官方组件（安装时可能需要管理员权限） https://aka.ms/vs/17/release/vc_redist.x64.exe
 - 发布包采用 PyInstaller **onedir** 布局（exe + `_internal/` 依赖目录），Qt/PySide6 动态库为独立文件，便于审计与按 LGPL-3.0 替换
 - 发布包内包含 `使用说明.txt`、`更新日志.txt`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/` 全部许可文本
@@ -39,7 +39,7 @@
 - **质量检查** 同口径差异达到 15% 或区间波动过大时暂停显示健康度。温度可读时，达到 40 °C 提示复测，达到 45 °C 结束采样。阈值为经验筛选条件，不保证测量精度。导出的 CSV 保留电流原值、换算倍率和初估标记。
 - 仅有电量百分比时无法测容。系统电量校正、温度及后台负载会影响结果。详见 [使用说明](使用说明.txt)。
 
-[查看 V4.3 更新日志](docs/CHANGELOG-V4.3.md) · [查看 V4.2 更新日志](docs/CHANGELOG-V4.2.md) · [查看 V4.1 更新日志](docs/CHANGELOG-V4.1.md) · [查看 V4.0 更新日志](docs/CHANGELOG-V4.0.md)
+[查看 V4.3.1 更新日志](docs/CHANGELOG-V4.3.1.md) · [查看 V4.3 更新日志](docs/CHANGELOG-V4.3.md) · [查看 V4.2 更新日志](docs/CHANGELOG-V4.2.md) · [查看 V4.1 更新日志](docs/CHANGELOG-V4.1.md) · [查看 V4.0 更新日志](docs/CHANGELOG-V4.0.md)
 
 ## 界面预览
 
@@ -125,6 +125,8 @@ python -m venv .venv
 - **BatteryScope UI 字体（Noto Sans SC 子集）** — SIL OFL 1.1
 
 完整说明与许可全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、[docs/THIRD_PARTY_INVENTORY.md](docs/THIRD_PARTY_INVENTORY.md)、[SOURCE_CODE.md](SOURCE_CODE.md) 与 [LICENSES/](LICENSES/)；隐私、安全与贡献说明见 [PRIVACY.md](PRIVACY.md)、[SECURITY.md](SECURITY.md)、[CONTRIBUTING.md](CONTRIBUTING.md)。
+
+软件内「设置 → 开源许可与第三方组件」以与主界面一致的液态玻璃弹窗和只读富文本排版展示上述随包文档：Markdown 正常渲染标题、表格与链接，纯文本许可证以等宽字体换行显示，可通过下拉框切换全部文档。
 
 ## 开发来源与非关联声明
 

@@ -287,7 +287,7 @@ class Desktop(unittest.TestCase):
 
     def test_small_screen_nav(self):
         w = self.win
-        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.3")
+        self.assertEqual(w.findChild(self.app.QLabel,"VersionBadge").text(),"V4.3.1")
         self.assertEqual(w.dash_scroll.horizontalScrollBar().maximum(),0)
         guide_titles = [label.text() for label in w.page_dash.findChildren(self.app.QLabel)]
         self.assertIn("USB 调试", guide_titles)
@@ -911,9 +911,10 @@ class Desktop(unittest.TestCase):
         dialog = page.license_dialog()
         try:
             menu = dialog.findChild(self.app.QComboBox)
-            text = dialog.findChild(self.app.QPlainTextEdit, "LicenseText")
+            text = dialog.findChild(self.app.QTextBrowser, "LicenseText")
             self.assertTrue(text.isReadOnly())
             self.assertIn("GPL-3.0-only", text.toPlainText())
+            self.assertNotIn("**GPL-3.0-only**", text.toPlainText())
             for name, marker in [("SOURCE_CODE.md", "6.12.1"),
                                  ("LICENSES/LGPL-3.0.txt", "GNU LESSER GENERAL PUBLIC LICENSE")]:
                 index = menu.findText(name)

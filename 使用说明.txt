@@ -1,7 +1,7 @@
-BatteryScope Ultra  V4.3   |   Android 电池观测台
+BatteryScope Ultra  V4.3.1   |   Android 电池观测台
 
 使用前
-本版面向 Windows 10 1809 及以上、Windows 11 的 x64 电脑。已在 Windows 11 x64 上验证。双击 BatteryScope_Ultra_V4.3.exe 即可启动，主程序无需 Python 或 Android Studio。若电脑缺少微软 Visual C++ v14 x64 运行库，请先安装微软官方组件（安装时可能需要管理员权限） https://aka.ms/vs/17/release/vc_redist.x64.exe 。内置 ADB 不能代替手机厂商的 USB 驱动。
+本版面向 Windows 10 1809 及以上、Windows 11 的 x64 电脑。已在 Windows 11 x64 上验证。双击 BatteryScope_Ultra_V4.3.1.exe 即可启动，主程序无需 Python 或 Android Studio。若电脑缺少微软 Visual C++ v14 x64 运行库，请先安装微软官方组件（安装时可能需要管理员权限） https://aka.ms/vs/17/release/vc_redist.x64.exe 。内置 ADB 不能代替手机厂商的 USB 驱动。
 没有手机时可点“体验演示”查看页面、回放曲线和试用图片、PDF 导出。演示不会写入真实历史，点侧栏“退出演示”即可连接设备。
 
 手机兼容性
@@ -63,6 +63,6 @@ ADB 默认释放到当前用户目录 %LOCALAPPDATA%\BatteryScope Ultra\platform
 
 开源与许可
 本项目代码以 GNU General Public License v3.0（GPL-3.0）开源，完整条款见随包 LICENSE。
-发布包采用 onedir 目录布局：主程序 exe 与 _internal 目录中的 Qt/PySide6 动态库分离，Qt 库可按 LGPL-3.0 被检查和替换，完整说明与许可文本见 THIRD_PARTY_NOTICES.md 与 LICENSES。
+发布包采用 onedir 目录布局：主程序 exe 与 _internal 目录中的 Qt/PySide6 动态库分离，Qt 库可按 LGPL-3.0 被检查和替换，完整说明与许可文本见 THIRD_PARTY_NOTICES.md 与 LICENSES。设置页的「开源许可与第三方组件」以与主界面一致的液态玻璃弹窗展示随包文档，Markdown 正常排版为富文本，纯文本许可证等宽换行显示，全部只读本地读取。
 ADB 来自 Android SDK Platform-Tools（Apache-2.0，保留原始 NOTICE.txt）；Python、PyInstaller、Segno 与随附字体的许可文本均在 LICENSES 目录中。
 本软件主要在本机运行，无广告、使用统计或开发者遥测；为连接与区分设备会读取机型、系统版本、设备标识等并保存在本机，无线调试通过局域网与已授权设备通信；点击千问搜索会覆盖剪贴板并打开第三方网页，是否发送由用户决定（详见 PRIVACY.md）。本软件为个人开源项目，与各手机厂商及阿里巴巴/千问无任何关联或官方授权；所有检测结果仅供参考，不构成维修、保修或售后依据。

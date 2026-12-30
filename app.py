@@ -77,13 +77,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -3629,37 +3629,7 @@ class SettingsPage(QWidget):
 
     def license_dialog(self):
         # Read only the local disclosure documents, including nested third-party notices.
-        directory = charge.APP_DIR
-        dialog = QDialog(self)
-        dialog.setWindowTitle("开源许可与第三方组件")
-        dialog.resize(790, 550)
-        layout = QVBoxLayout(dialog)
-        title = QLabel("BatteryScope Ultra  ·  GPL-3.0-only     /     Qt、PySide6 与 Shiboken6  ·  LGPLv3")
-        title.setWordWrap(True)
-        layout.addWidget(title)
-        menu = QComboBox()
-        viewer = QPlainTextEdit()
-        viewer.setReadOnly(True)
-        viewer.setObjectName("LicenseText")
-        layout.addWidget(menu)
-        layout.addWidget(viewer, 1)
-        files = [directory / name for name in (
-            "THIRD_PARTY_NOTICES.md", "SOURCE_CODE.md", "LICENSE", "docs/THIRD_PARTY_INVENTORY.md",
-            "LICENSES/LGPL-3.0.txt", "LICENSES/GPL-3.0.txt")]
-        files.extend(p for p in sorted((directory / "LICENSES").rglob("*"))
-                     if p.is_file() and p not in files and p.suffix.lower() in (".txt", ".md", ".json"))
-        menu.addItems([p.relative_to(directory).as_posix() for p in files])
-
-        def display(index):
-            try:
-                viewer.setPlainText(files[index].read_text(encoding="utf-8-sig", errors="replace"))
-            except OSError:
-                viewer.setPlainText("无法读取本地文档，请完整解压发布包后再试。")
-
-        menu.currentIndexChanged.connect(display)
-        display(0)
-        layout.addWidget(button("关闭", "check", dialog.accept, height=34), 0, Qt.AlignRight)
-        return dialog
+        return LicenseDialog(self.win)
 
     def show_licenses(self):
         dialog = self.license_dialog()
@@ -4293,12 +4263,171 @@ class GlassDialog(QDialog):
             self._fade_anim = anim
 
 
+class LicenseDialog(GlassDialog):
+    """与主界面同款的液态玻璃许可查看器：只读预览本地 Markdown / 纯文本文档。"""
+
+    _DOC_HINTS = {
+        "THIRD_PARTY_NOTICES.md": "第三方组件、开源许可与对应源码说明",
+        "SOURCE_CODE.md": "源码获取、构建与 Qt / PySide6 替换说明",
+        "LICENSE": "GPL-3.0-only 主许可证全文",
+        "docs/THIRD_PARTY_INVENTORY.md": "Windows onedir 发布包第三方组件清单",
+        "LICENSES/LGPL-3.0.txt": "GNU Lesser General Public License v3.0 全文",
+        "LICENSES/GPL-3.0.txt": "GNU General Public License v3.0 全文",
+    }
+
+    @staticmethod
+    def _md_css() -> str:
+        mono = theme.mono_font_family()
+        return f"""
+        body {{ color: #33415F; font-size: 12.5px; }}
+        h1 {{ color: #172343; font-size: 19px; font-weight: 700; margin-top: 2px; margin-bottom: 10px; }}
+        h2 {{ color: #22325A; font-size: 14.5px; font-weight: 700; margin-top: 15px; margin-bottom: 7px; }}
+        h3 {{ color: #2D3D66; font-size: 13px; font-weight: 700; margin-top: 11px; margin-bottom: 5px; }}
+        p {{ color: #33415F; font-size: 12.5px; margin-top: 4px; margin-bottom: 8px; }}
+        li {{ color: #33415F; font-size: 12.5px; margin-top: 2px; margin-bottom: 1px; }}
+        a {{ color: #4B5EE8; text-decoration: none; }}
+        code {{ font-family: '{mono}'; font-size: 11.3px; color: #35456D; background-color: #EEF2FF; }}
+        pre {{ font-family: '{mono}'; font-size: 11.3px; color: #33415F; background-color: #F3F6FF; padding: 8px; }}
+        th {{ color: #1F2D50; font-size: 11.8px; font-weight: 700; background-color: #E9EEFF; padding: 5px 6px; border: 1px solid #D6DEF7; }}
+        td {{ color: #33415F; font-size: 11.5px; padding: 5px 6px; border: 1px solid #DCE3F7; }}
+        blockquote {{ color: #4C5B7A; margin-left: 10px; }}
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("开源许可与第三方组件")
+        self.resize(900, 660)
+        self.setMinimumSize(780, 560)
+        self.body.setContentsMargins(25, 21, 25, 21)
+        self.body.setSpacing(10)
+
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        header.addWidget(IconBadge("book", theme.ACCENT, 44))
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        title = text_label("开源许可与第三方组件")
+        title.setStyleSheet("color:#172343;font-size:21px;font-weight:700;background:transparent;")
+        names.addWidget(title)
+        subtitle = text_label("BatteryScope Ultra  ·  GPL-3.0-only     /     Qt、PySide6 与 Shiboken6  ·  LGPLv3")
+        subtitle.setWordWrap(True)
+        subtitle.setStyleSheet(f"color:{theme.MUT};font-size:11.8px;background:transparent;")
+        names.addWidget(subtitle)
+        header.addLayout(names, 1)
+        header.addWidget(Pill("只读", theme.GOOD, height=26))
+        header.addSpacing(30)
+        self.body.addLayout(header)
+
+        selector_card = make_card(radius=16, strength=0.95)
+        sel = QHBoxLayout(selector_card)
+        sel.setContentsMargins(15, 9, 12, 10)
+        sel.setSpacing(10)
+        sel.addWidget(IconBadge("book", theme.ACCENT_2, 24))
+        sel_names = QVBoxLayout()
+        sel_names.setSpacing(1)
+        sel_title = text_label("随包许可与源码文档", "CardTitle")
+        sel_title.setStyleSheet(f"color:{theme.INK};font-size:12.8px;font-weight:700;background:transparent;")
+        sel_names.addWidget(sel_title)
+        sel_hint = text_label("仅读取本地原始文档，不联网获取", "Muted")
+        sel_hint.setStyleSheet(f"color:{theme.MUT};font-size:11px;background:transparent;")
+        sel_names.addWidget(sel_hint)
+        sel.addLayout(sel_names, 1)
+        self.menu = LiquidComboBox()
+        self.menu.setObjectName("LicenseMenu")
+        self.menu.setFixedSize(340, 35)
+        self.menu.setToolTip("切换要查看的许可或源码说明文档")
+        sel.addWidget(self.menu)
+        self.body.addWidget(selector_card)
+
+        viewer_card = make_card(radius=18, strength=0.98)
+        frame = QVBoxLayout(viewer_card)
+        frame.setContentsMargins(16, 10, 12, 12)
+        frame.setSpacing(6)
+        meta = QHBoxLayout()
+        meta.setSpacing(10)
+        self.file_label = text_label("", "Mono")
+        self.file_label.setStyleSheet(
+            f"color:{theme.INK};font-family:'{theme.mono_font_family()}';font-size:11.8px;font-weight:600;"
+        )
+        meta.addWidget(self.file_label, 1)
+        self.hint_label = text_label("", "Muted")
+        self.hint_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.hint_label.setWordWrap(True)
+        self.hint_label.setStyleSheet(f"color:{theme.MUT};font-size:11px;")
+        meta.addWidget(self.hint_label, 1)
+        frame.addLayout(meta)
+        frame.addWidget(make_rule())
+        self.viewer = QTextBrowser()
+        self.viewer.setObjectName("LicenseText")
+        self.viewer.setReadOnly(True)
+        self.viewer.setOpenLinks(False)
+        self.viewer.setOpenExternalLinks(False)
+        self.viewer.setFrameShape(QFrame.NoFrame)
+        self.viewer.setMinimumHeight(280)
+        self.viewer.setStyleSheet(
+            "QTextBrowser#LicenseText { background: transparent; border: none; padding: 2px 8px 6px 2px; "
+            "color: #33415F; selection-background-color: rgba(90, 108, 246, 0.22); selection-color: #172343; }"
+        )
+        self.viewer.viewport().setAutoFillBackground(False)
+        self.viewer.document().setDocumentMargin(4)
+        frame.addWidget(self.viewer, 1)
+        self.body.addWidget(viewer_card, 1)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(2, 2, 0, 0)
+        note = text_label("文档随发布包提供；如与最新仓库文本不一致，以对应版本标签中的文件为准。", "Muted")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{theme.MUT};font-size:11px;")
+        footer.addWidget(note, 1)
+        footer.addWidget(button("关闭", "check", self.accept, True, 36))
+        self.body.addLayout(footer)
+
+        directory = charge.APP_DIR
+        files = [directory / name for name in (
+            "THIRD_PARTY_NOTICES.md", "SOURCE_CODE.md", "LICENSE", "docs/THIRD_PARTY_INVENTORY.md",
+            "LICENSES/LGPL-3.0.txt", "LICENSES/GPL-3.0.txt")]
+        files.extend(p for p in sorted((directory / "LICENSES").rglob("*"))
+                     if p.is_file() and p not in files and p.suffix.lower() in (".txt", ".md", ".json"))
+        self.files = files
+        self._rel_names = [p.relative_to(directory).as_posix() for p in files]
+        self.menu.addItems(self._rel_names)
+        self.menu.currentIndexChanged.connect(self._display)
+        self._display(0)
+
+    def _display(self, index):
+        if not 0 <= index < len(self.files):
+            return
+        path = self.files[index]
+        rel = self._rel_names[index]
+        self.file_label.setText(rel)
+        self.hint_label.setText(self._DOC_HINTS.get(rel, "第三方组件许可文本"))
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            text = ""
+        if not text:
+            self.viewer.setHtml(
+                '<div style="color:#4B5A78;font-size:13px;padding:18px 6px;">无法读取本地文档，请完整解压发布包后再试。</div>'
+            )
+            return
+        if path.suffix.lower() == ".md":
+            self.viewer.document().setDefaultStyleSheet(self._md_css())
+            self.viewer.setMarkdown(text)
+        else:
+            mono = theme.mono_font_family()
+            self.viewer.setHtml(
+                f'<pre style="font-family:\'{mono}\'; font-size:11.5px; color:#33415F; '
+                'white-space:pre-wrap; margin:0;">' + escape(text) + "</pre>"
+            )
+        self.viewer.verticalScrollBar().setValue(0)
+
+
 class WirelessDialog(GlassDialog):
     """Wireless operations run on one cancellable worker, including mDNS polling."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.3")
+        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.3.1")
         self.setFixedWidth(730)
         self.body.setContentsMargins(25, 19, 25, 19)
         self.body.setSpacing(9)
@@ -5016,7 +5145,7 @@ class MainWindow(QMainWindow):
         edition = text_label("ULTRA")
         edition.setStyleSheet("color:#087456;font:700 11px 'Segoe UI';letter-spacing:1.8px;")
         labels.addWidget(edition)
-        ver = text_label("V4.3", "VersionBadge")
+        ver = text_label("V4.3.1", "VersionBadge")
         ver.setStyleSheet("color:#5A46D6;background:rgba(142,109,247,0.18);border:1px solid rgba(124,92,240,0.48);border-radius:6px;font:700 12px 'Segoe UI';padding:0 7px;")
         labels.addWidget(ver)
         labels.addStretch()
@@ -5760,7 +5889,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("BatteryScope Ultra")
-    app.setApplicationVersion("4.3.0.0")
+    app.setApplicationVersion("4.3.1.0")
     font_ok = theme.load_fallback_font(resource_path("assets/BatteryScopeUI.ttf"), verify=check)
     icon_file = resource_path("assets/app.png")
     if icon_file.exists():
@@ -5783,11 +5912,11 @@ def main() -> int:
                  and win.page_measure.session.health is not None
                  and not win.page_measure.grab().isNull()
                  and font_ok and adb and charge.Adb(adb).run(["version"], timeout=10)[0] == 0
-                 and win.findChild(QLabel, "VersionBadge").text() == "V4.3"
+                 and win.findChild(QLabel, "VersionBadge").text() == "V4.3.1"
                  and not win.grab().isNull() and not app.windowIcon().isNull())
         wifi_check.close()
         licenses = win.page_set.license_dialog()
-        valid = valid and "GPL-3.0-only" in licenses.findChild(QPlainTextEdit, "LicenseText").toPlainText()
+        valid = valid and "GPL-3.0-only" in licenses.findChild(QTextBrowser, "LicenseText").toPlainText()
         licenses.close()
         if valid:
             import tempfile
