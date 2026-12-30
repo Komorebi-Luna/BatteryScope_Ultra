@@ -98,7 +98,7 @@ from ui import charts, report as report_mod, theme
 from ui.charts import LineChart, RatingBar
 from ui.optics import DeepGlass, HealthDial, PhoneArt, liquid_selector
 
-APP_VERSION = "4.3.2"
+APP_VERSION = "4.3.3"
 AI_SEARCH_ENDPOINT = "https://www.qianwen.com/"
 
 SOURCE_LABEL = {
@@ -1068,6 +1068,258 @@ class LiquidButton(QPushButton):
             cc.setAlpha(175)
             theme.draw_icon(p, "chevron_down", QRectF(x_cur, cy - chv_s * 0.5 + 0.5, chv_s, chv_s), cc, pen_w=1.6)
 
+        p.end()
+
+
+class SidebarUpdateButton(QPushButton):
+    """侧栏左下角的 iOS 液态玻璃「检查更新」按钮：渐变图标徽章 + 版本胶囊 + 柔光悬停。"""
+
+    def __init__(self, text: str = "检查更新", parent=None):
+        super().__init__(text, parent)
+        self._hover = 0.0
+        self._press = 0.0
+        self._hover_pos: QPointF | None = None
+        self._busy = False
+        self._has_update = False
+        self._version = ""
+        self._pulse = 0.0
+        self.setFixedHeight(46)
+        self.setMinimumWidth(150)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover, True)
+        self.setMouseTracking(True)
+        self.setToolTip("检查 BatteryScope Ultra 最新版本（无需访问 GitHub）")
+        self._h_anim = QVariantAnimation(self)
+        self._h_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._h_anim.valueChanged.connect(lambda v: self._set_h(float(v)))
+        self._p_anim = QVariantAnimation(self)
+        self._p_anim.setEasingCurve(QEasingCurve.OutQuad)
+        self._p_anim.valueChanged.connect(lambda v: self._set_p(float(v)))
+        self._pulse_anim = QVariantAnimation(self)
+        self._pulse_anim.setDuration(1100)
+        self._pulse_anim.setLoopCount(-1)
+        self._pulse_anim.setStartValue(0.0)
+        self._pulse_anim.setKeyValueAt(0.5, 1.0)
+        self._pulse_anim.setEndValue(0.0)
+        self._pulse_anim.setEasingCurve(QEasingCurve.InOutSine)
+        self._pulse_anim.valueChanged.connect(lambda v: self._set_pulse(float(v)))
+
+    def _set_h(self, v: float):
+        self._hover = v
+        self.update()
+
+    def _set_p(self, v: float):
+        self._press = v
+        self.update()
+
+    def _set_pulse(self, v: float):
+        self._pulse = v
+        self.update()
+
+    def set_state(self, *, busy: bool = False, has_update: bool = False, version: str | None = None):
+        self._busy = bool(busy)
+        self._has_update = bool(has_update)
+        if version is not None:
+            self._version = str(version)
+        if self._busy:
+            if self._pulse_anim.state() != QVariantAnimation.Running:
+                self._pulse_anim.start()
+        else:
+            self._pulse_anim.stop()
+            self._pulse = 0.0
+        self.update()
+
+    def enterEvent(self, event):
+        self._hover_pos = event.position()
+        self._h_anim.stop()
+        self._h_anim.setDuration(150)
+        self._h_anim.setStartValue(self._hover)
+        self._h_anim.setEndValue(1.0)
+        self._h_anim.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._h_anim.stop()
+        self._h_anim.setDuration(220)
+        self._h_anim.setStartValue(self._hover)
+        self._h_anim.setEndValue(0.0)
+        self._h_anim.start()
+        super().leaveEvent(event)
+
+    def mouseMoveEvent(self, event):
+        self._hover_pos = event.position()
+        if self._hover > 0.01:
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isEnabled():
+            self._p_anim.stop()
+            self._p_anim.setDuration(80)
+            self._p_anim.setStartValue(self._press)
+            self._p_anim.setEndValue(1.0)
+            self._p_anim.start()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._p_anim.stop()
+        self._p_anim.setDuration(170)
+        self._p_anim.setStartValue(self._press)
+        self._p_anim.setEndValue(0.0)
+        self._p_anim.start()
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        enabled = self.isEnabled()
+        hv = self._hover if enabled else 0.0
+        pr = self._press if enabled else 0.0
+        r = QRectF(self.rect()).adjusted(1.5, 1.5 + pr * 0.8, -1.5, -3.0 + pr * 0.4)
+        rad = r.height() * 0.5
+        accent_tint = self._has_update or hv > 0.35
+        theme.draw_liquid_glass(
+            p, r, radius=rad, strength=1.10 + hv * 0.12, hover=hv,
+            hover_pos=self._hover_pos if hv > 0.02 else None,
+            tint=theme.ACCENT if accent_tint else None,
+            tint_alpha=int(10 + hv * 10 + (12 if self._has_update else 0)) if accent_tint else 0,
+            shadow=enabled, shadow_alpha=0.82 + hv * 0.18, rim_boost=1.06,
+        )
+        path = QPainterPath()
+        path.addRoundedRect(r, rad, rad)
+        p.save()
+        p.setClipPath(path)
+        if hv > 0.01 or self._has_update:
+            glow = QRadialGradient(QPointF(r.right() - 34, r.bottom() - 4), r.width() * 0.58)
+            glow.setColorAt(0.0, QColor(148, 122, 255, int((18 if self._has_update else 0) + hv * 32)))
+            glow.setColorAt(1.0, QColor(148, 122, 255, 0))
+            p.fillRect(r, glow)
+        # 悬浮时沿顶部滑过的柔光
+        if hv > 0.02 and self._hover_pos is not None:
+            hg = QRadialGradient(self._hover_pos, r.width() * 0.6)
+            hg.setColorAt(0.0, QColor(255, 255, 255, int(66 * hv)))
+            hg.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(r, hg)
+        p.restore()
+
+        # 渐变图标徽章（靛→紫）
+        badge = QRectF(r.left() + 9.0, r.center().y() - 13.0, 26.0, 26.0)
+        alpha = 235 if enabled else 110
+        if self._busy:
+            alpha = int(175 + 60 * self._pulse)
+        if self._has_update and enabled:
+            glow = QRadialGradient(badge.center(), 22.0)
+            glow.setColorAt(0.0, QColor(122, 104, 255, int(72 + hv * 35)))
+            glow.setColorAt(1.0, QColor(122, 104, 255, 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(glow))
+            p.drawEllipse(badge.center(), 21.0, 21.0)
+        bg = QLinearGradient(badge.topLeft(), badge.bottomRight())
+        c1 = QColor("#5A6CF6"); c1.setAlpha(alpha)
+        c2 = QColor("#8E6DF7"); c2.setAlpha(alpha)
+        if self._has_update and enabled:
+            c1 = QColor("#6B63F3"); c1.setAlpha(alpha)
+            c2 = QColor("#A66BF2"); c2.setAlpha(alpha)
+        bg.setColorAt(0.0, c1)
+        bg.setColorAt(1.0, c2)
+        bpath = QPainterPath()
+        bpath.addRoundedRect(badge, 9.0, 9.0)
+        p.fillPath(bpath, bg)
+        p.save()
+        p.setClipPath(bpath)
+        gloss = QLinearGradient(0, badge.top(), 0, badge.top() + badge.height() * 0.6)
+        gloss.setColorAt(0.0, QColor(255, 255, 255, 95))
+        gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(badge, gloss)
+        p.restore()
+        p.setPen(QPen(QColor(255, 255, 255, 150), 0.8))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(badge.adjusted(0.4, 0.4, -0.4, -0.4), 9.0, 9.0)
+        theme.draw_icon(p, "refresh", badge.adjusted(6.4, 6.4, -6.4, -6.4), QColor(255, 255, 255, max(150, alpha)), pen_w=1.65)
+        if self._has_update and enabled:
+            dot = QPointF(badge.right() - 1.5, badge.top() + 2.0)
+            p.setPen(QPen(QColor(255, 250, 240, 235), 1.4))
+            p.setBrush(QColor("#FF9A4A"))
+            p.drawEllipse(dot, 3.4 + 0.5 * self._pulse, 3.4 + 0.5 * self._pulse)
+
+        # 文字 + 右侧版本胶囊
+        cy = r.center().y()
+        txt = "正在检查…" if self._busy else ("发现新版本" if self._has_update else "检查更新")
+        f = theme.make_font(12.6, QFont.DemiBold if (self._has_update or hv > 0.2) else QFont.Medium)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        tx = badge.right() + 8.0
+        right_edge = r.right() - 9.0
+        if self._version:
+            fv = theme.make_font(9.6, QFont.DemiBold)
+            vtxt = f"V{self._version}"
+            vw = QFontMetrics(fv).horizontalAdvance(vtxt) + 14.0
+            vrect = QRectF(right_edge - vw, cy - 9.5, vw, 19.0)
+            vpath = QPainterPath()
+            vpath.addRoundedRect(vrect, 9.5, 9.5)
+            p.setPen(QPen(QColor(255, 255, 255, 190), 0.8))
+            p.setBrush(QColor(255, 255, 255, 130 if enabled else 80))
+            p.drawPath(vpath)
+            p.setFont(fv)
+            p.setPen(QColor(theme.ACCENT if enabled else theme.MUT))
+            p.drawText(vrect, Qt.AlignCenter, vtxt)
+            right_edge = vrect.left() - 5.0
+        p.setFont(f)
+        fg = QColor(theme.INK if enabled else theme.MUT_SOFT)
+        if self._has_update and enabled:
+            fg = QColor("#31328A")
+        avail = max(10.0, right_edge - tx)
+        p.setPen(fg)
+        p.drawText(QRectF(tx, r.top(), avail, r.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                   fm.elidedText(txt, Qt.ElideRight, int(avail)))
+        p.end()
+
+
+class UpdateSparkBadge(QWidget):
+    """更新弹窗的渐变液态玻璃图标徽章。"""
+
+    def __init__(self, icon_name: str = "spark", c1: str = "#5A6CF6", c2: str = "#9A6DF7",
+                 size: int = 52, parent=None):
+        super().__init__(parent)
+        self._icon = icon_name
+        self._c1 = QColor(c1)
+        self._c2 = QColor(c2)
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(2.0, 1.5, -2.0, -3.0)
+        rad = r.width() * 0.31
+        glow = QRadialGradient(r.center(), r.width() * 0.75)
+        glow.setColorAt(0.0, QColor(self._c1.red(), self._c1.green(), self._c1.blue(), 62))
+        glow.setColorAt(1.0, QColor(self._c1.red(), self._c1.green(), self._c1.blue(), 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(glow))
+        p.drawEllipse(r.center(), r.width() * 0.72, r.width() * 0.72)
+        path = QPainterPath()
+        path.addRoundedRect(r, rad, rad)
+        bg = QLinearGradient(r.topLeft(), r.bottomRight())
+        bg.setColorAt(0.0, self._c1)
+        bg.setColorAt(1.0, self._c2)
+        p.fillPath(path, bg)
+        p.save()
+        p.setClipPath(path)
+        gloss = QLinearGradient(0, r.top(), 0, r.top() + r.height() * 0.58)
+        gloss.setColorAt(0.0, QColor(255, 255, 255, 105))
+        gloss.setColorAt(0.5, QColor(255, 255, 255, 24))
+        gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(r, gloss)
+        p.restore()
+        rim = QLinearGradient(r.topLeft(), r.bottomRight())
+        rim.setColorAt(0.0, QColor(255, 255, 255, 190))
+        rim.setColorAt(0.55, QColor(255, 255, 255, 70))
+        rim.setColorAt(1.0, QColor(255, 255, 255, 155))
+        p.setPen(QPen(QBrush(rim), 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r.adjusted(0.4, 0.4, -0.4, -0.4), rad - 0.4, rad - 0.4)
+        theme.draw_icon(p, self._icon, r.adjusted(12.5, 12.5, -12.5, -12.5), QColor("#FFFFFF"), pen_w=1.9)
         p.end()
 
 
@@ -4533,21 +4785,23 @@ class UpdateDialog(GlassDialog):
         self.target = target or {}
         self.info = info or {}
         notes = []
+        reason = str(self.info.get("reason") or "")
+        old_ver = None
+        size_bytes = 0
         if mode == "prompt":
             ver = str(self.target.get("version") or "")
             self.version = ver
+            old_ver = str(current_version)
             notes = list(self.target.get("notes") or [])
             if not notes and self.target.get("body"):
                 notes = [{"version": ver, "text": str(self.target.get("body"))}]
             heading = f"发现新版本 · BatteryScope Ultra V{ver}"
-            size = int((self.target.get("zip_asset") or {}).get("size") or 0)
-            subtitle = f"当前版本 V{current_version}  ·  新版本 V{ver}"
-            if size:
-                subtitle += f"  ·  安装包约 {size / 1048576:.1f} MB"
+            size_bytes = int((self.target.get("zip_asset") or {}).get("size") or 0)
+            subtitle = "完整更新日志已就绪；确认后自动下载、校验并原位覆盖安装，保留 data 与本机记录。"
             pill_text, pill_color = "发现新版本", theme.ACCENT
-            icon, icon_color = "spark", theme.ACCENT
-            meta_hint = "完整更新日志 · 确认后自动下载并覆盖安装"
-            footer_note = "点击「立即更新」后会下载并校验安装包，自动退出并通过更新助手覆盖程序文件；data 目录与本机记录会保留。"
+            badge_icon, badge_c1, badge_c2 = "spark", "#5A6CF6", "#9A6DF7"
+            meta_hint = "完整更新日志 · 无需访问 GitHub 或配置代理"
+            footer_note = "点击「立即更新」后会自动下载并校验安装包，退出并通过更新助手在原目录覆盖程序文件；失败会自动恢复旧版本。"
             self.release_url = str(self.target.get("html_url") or
                                    f"https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/tag/v{ver}")
             win_title = f"发现新版本 · BatteryScope Ultra V{ver}"
@@ -4555,24 +4809,34 @@ class UpdateDialog(GlassDialog):
             from_ver = self.info.get("from_version")
             to_ver = str(self.info.get("to_version") or current_version)
             self.version = to_ver
+            old_ver = str(from_ver) if from_ver else None
             notes = list(self.info.get("notes") or [])
-            subtitle = (f"从 V{from_ver} 升级到 V{to_ver}  ·  以下是本次完整更新日志" if from_ver
-                        else f"当前版本 V{to_ver}  ·  以下是本次完整更新日志")
-            heading = f"已更新至 BatteryScope Ultra V{to_ver}"
-            pill_text, pill_color = "更新完成", theme.GOOD
-            icon, icon_color = "check", theme.GOOD
-            meta_hint = "完整更新日志 · 仅更新后首次启动显示"
-            footer_note = "更新日志已保存在安装包 docs 目录；关闭后不再重复弹出。"
+            if reason == "first_run":
+                heading = f"欢迎使用 · BatteryScope Ultra V{to_ver}"
+                subtitle = "首次启动  ·  以下是本版本的完整更新日志"
+                pill_text, pill_color = "首次启动", theme.ACCENT
+                badge_icon, badge_c1, badge_c2 = "spark", "#5A6CF6", "#9A6DF7"
+                meta_hint = "完整更新日志 · 首次启动显示一次"
+                footer_note = "首次启动显示完整更新日志；关闭后不再重复弹出，后续新版本可在左下角「检查更新」查看。"
+                win_title = f"新版本更新日志 · V{to_ver}"
+            else:
+                heading = f"已更新至 BatteryScope Ultra V{to_ver}"
+                subtitle = (f"从 V{old_ver} 升级到 V{to_ver}  ·  以下是本次完整更新日志" if old_ver
+                            else f"当前版本 V{to_ver}  ·  以下是本次完整更新日志")
+                pill_text, pill_color = "更新完成", theme.GOOD
+                badge_icon, badge_c1, badge_c2 = "check", "#1CA48E", "#58C9AF"
+                meta_hint = "完整更新日志 · 仅更新后首次启动显示"
+                footer_note = "更新日志已保存在安装包 docs 目录；关闭后不再重复弹出，后续可在左下角「检查更新」查看。"
+                win_title = f"已更新至 V{to_ver}"
             self.release_url = f"https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/tag/v{to_ver}"
-            win_title = f"已更新至 V{to_ver}"
         else:
             self.version = str(current_version)
             heading = f"已是最新版本 · BatteryScope Ultra V{self.version}"
             subtitle = "当前已安装最新正式版本，无需更新。"
             pill_text, pill_color = "已是最新", theme.GOOD
-            icon, icon_color = "check", theme.GOOD
+            badge_icon, badge_c1, badge_c2 = "check", "#1CA48E", "#58C9AF"
             meta_hint = "版本信息"
-            footer_note = "更新来源：GitHub Releases；可在设置中关闭启动时自动检查。"
+            footer_note = "更新来源：GitHub Releases（内置 CDN 与镜像线路）；可在设置中关闭启动时自动检查。"
             self.release_url = "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases"
             win_title = "已是最新版本"
 
@@ -4583,19 +4847,19 @@ class UpdateDialog(GlassDialog):
             self.notes_text = f"# BatteryScope Ultra V{self.version} 更新日志\n\n未获取到更新说明文本。"
 
         self.setWindowTitle(win_title)
-        self.resize(920, 690)
-        self.setMinimumSize(820, 580)
+        self.resize(940, 700)
+        self.setMinimumSize(830, 590)
         self.body.setContentsMargins(25, 20, 25, 20)
         self.body.setSpacing(10)
 
         header = QHBoxLayout()
-        header.setSpacing(12)
-        header.addWidget(IconBadge(icon, icon_color, 44))
+        header.setSpacing(13)
+        header.addWidget(UpdateSparkBadge(badge_icon, badge_c1, badge_c2, 52))
         names = QVBoxLayout()
-        names.setSpacing(1)
+        names.setSpacing(2)
         title = text_label(heading)
         title.setWordWrap(True)
-        title.setStyleSheet("color:#172343;font-size:20px;font-weight:700;background:transparent;")
+        title.setStyleSheet("color:#172343;font-size:21px;font-weight:700;background:transparent;")
         names.addWidget(title)
         sub = text_label(subtitle, "Muted")
         sub.setWordWrap(True)
@@ -4606,42 +4870,90 @@ class UpdateDialog(GlassDialog):
         header.addSpacing(30)
         self.body.addLayout(header)
 
-        info_card = make_card(radius=16, strength=0.95)
-        bar = QHBoxLayout(info_card)
-        bar.setContentsMargins(15, 9, 14, 10)
-        bar.setSpacing(10)
-        bar.addWidget(IconBadge("refresh" if mode == "prompt" else "book", theme.ACCENT_2, 24))
-        info_names = QVBoxLayout()
-        info_names.setSpacing(1)
-        info_title = text_label(f"BatteryScope Ultra V{self.version}", "CardTitle")
-        info_title.setStyleSheet(f"color:{theme.INK};font-size:12.8px;font-weight:700;background:transparent;")
-        info_names.addWidget(info_title)
+        version_card = make_card(radius=18, strength=1.05, elevated=True)
+        vb = QVBoxLayout(version_card)
+        vb.setContentsMargins(16, 11, 16, 12)
+        vb.setSpacing(8)
+
+        def ver_chip(text: str, primary: bool = False) -> QLabel:
+            lbl = QLabel(text)
+            if primary:
+                lbl.setStyleSheet(
+                    "color:#FFFFFF;background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
+                    "stop:0 #5A6CF6,stop:1 #8E6DF7);border:1px solid rgba(255,255,255,0.58);"
+                    "border-radius:10px;padding:4px 13px;font-size:13px;font-weight:700;"
+                )
+            else:
+                lbl.setStyleSheet(
+                    f"color:{theme.INK2};background:rgba(255,255,255,0.64);"
+                    "border:1px solid rgba(255,255,255,0.95);border-radius:10px;"
+                    "padding:4px 11px;font-size:12.5px;font-weight:600;"
+                )
+            return lbl
+
+        vrow = QHBoxLayout()
+        vrow.setSpacing(8)
+        if old_ver and old_ver != self.version:
+            vrow.addWidget(ver_chip(f"V{old_ver}", False))
+            arrow = QLabel("→")
+            arrow.setStyleSheet("color:#6B78A8;font-size:15px;font-weight:700;padding:0 2px;background:transparent;")
+            vrow.addWidget(arrow)
+        vrow.addWidget(ver_chip(f"V{self.version}", True))
+        vrow.addStretch(1)
+        if mode == "prompt" and size_bytes:
+            size_lbl = QLabel(f"安装包 {size_bytes / 1048576:.1f} MB")
+            size_lbl.setStyleSheet(
+                f"color:{theme.ACCENT};background:rgba(90,108,246,0.10);"
+                "border:1px solid rgba(90,108,246,0.24);border-radius:10px;"
+                "padding:4px 10px;font-size:11px;font-weight:600;"
+            )
+            vrow.addWidget(size_lbl)
+        elif mode == "latest":
+            l_lbl = QLabel("已是最新正式版")
+            l_lbl.setStyleSheet(
+                f"color:{theme.GOOD};background:rgba(20,155,140,0.11);"
+                "border:1px solid rgba(20,155,140,0.22);border-radius:10px;"
+                "padding:4px 10px;font-size:11px;font-weight:600;"
+            )
+            vrow.addWidget(l_lbl)
+        else:
+            is_first = reason == "first_run"
+            d_lbl = QLabel("完整更新日志" if is_first else "已原位覆盖")
+            tone = theme.ACCENT if is_first else theme.GOOD
+            bg = "rgba(90,108,246,0.10)" if is_first else "rgba(20,155,140,0.11)"
+            bd = "rgba(90,108,246,0.24)" if is_first else "rgba(20,155,140,0.22)"
+            d_lbl.setStyleSheet(
+                f"color:{tone};background:{bg};border:1px solid {bd};border-radius:10px;"
+                "padding:4px 10px;font-size:11px;font-weight:600;"
+            )
+            vrow.addWidget(d_lbl)
+        vb.addLayout(vrow)
         info_hint = text_label(meta_hint, "Muted")
-        info_hint.setStyleSheet(f"color:{theme.MUT};font-size:11px;background:transparent;")
-        info_names.addWidget(info_hint)
-        bar.addLayout(info_names, 1)
-        self.body.addWidget(info_card)
+        info_hint.setWordWrap(True)
+        info_hint.setStyleSheet(f"color:{theme.MUT};font-size:11.2px;background:transparent;")
+        vb.addWidget(info_hint)
+        self.body.addWidget(version_card)
 
         viewer_card = make_card(radius=18, strength=0.98)
         frame = QVBoxLayout(viewer_card)
         frame.setContentsMargins(16, 10, 12, 12)
         frame.setSpacing(6)
         meta = QHBoxLayout()
-        meta.setSpacing(10)
-        self.log_label = text_label("完整更新日志", "Mono")
-        self.log_label.setStyleSheet(
-            f"color:{theme.INK};font-family:'{theme.mono_font_family()}';font-size:11.8px;font-weight:600;"
-        )
-        meta.addWidget(self.log_label, 1)
+        meta.setSpacing(9)
+        meta.addWidget(IconBadge("book", theme.ACCENT_2, 22))
+        self.log_label = text_label("完整更新日志", "CardTitle")
+        self.log_label.setStyleSheet(f"color:{theme.INK};font-size:12.8px;font-weight:700;background:transparent;")
+        meta.addWidget(self.log_label, 0)
+        meta.addStretch(1)
         self.version_count = text_label("", "Muted")
         self.version_count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.version_count.setStyleSheet(f"color:{theme.MUT};font-size:11px;")
-        meta.addWidget(self.version_count, 1)
+        meta.addWidget(self.version_count)
         frame.addLayout(meta)
         frame.addWidget(make_rule())
         self.viewer = QTextBrowser()
         style_markdown_viewer(self.viewer, "UpdateChangelog")
-        self.viewer.setMinimumHeight(290)
+        self.viewer.setMinimumHeight(270)
         self.viewer.document().setDefaultStyleSheet(markdown_css())
         self.viewer.setMarkdown(self.notes_text)
         names_in_notes = [n for n in (notes or []) if str(n.get("version") or "")]
@@ -4700,7 +5012,7 @@ class UpdateProgressDialog(GlassDialog):
 
         header = QHBoxLayout()
         header.setSpacing(12)
-        header.addWidget(IconBadge("refresh", theme.ACCENT, 44))
+        header.addWidget(UpdateSparkBadge("refresh", "#5A6CF6", "#9A6DF7", 50))
         names = QVBoxLayout()
         names.setSpacing(1)
         title = text_label(f"正在更新到 BatteryScope Ultra V{self.version}")
@@ -5545,6 +5857,10 @@ class MainWindow(QMainWindow):
         self.nav.currentRowChanged.connect(self._on_nav)
         sl.addWidget(self.nav)
         sl.addStretch()
+        self.btn_update_side = SidebarUpdateButton("检查更新", self)
+        self.btn_update_side.clicked.connect(self._check_updates_from_sidebar)
+        sl.addWidget(self.btn_update_side)
+        sl.addSpacing(2)
         self.btn_wifi = button("无线调试", "wifi", self.open_wireless, height=38)
         self.btn_wifi.setToolTip("扫码配对、配对码连接或管理无线设备")
         sl.addWidget(self.btn_wifi)
@@ -5601,6 +5917,7 @@ class MainWindow(QMainWindow):
         self._toast_banner = FloatingToast(rootw)
 
         self.page_set.refresh()
+        self._sync_sidebar_update()
         self._shortcut_refresh = QShortcut(QKeySequence("F5"), self)
         self._shortcut_refresh.activated.connect(self.scan_devices)
 
@@ -5619,6 +5936,25 @@ class MainWindow(QMainWindow):
         self._foot_dot.set_color(color)
 
     # ── 更新检查、原位覆盖安装与更新日志 ──
+    def _sync_sidebar_update(self):
+        if not hasattr(self, "btn_update_side"):
+            return
+        target = self.update_latest
+        ver = str(target.get("version") or "") if isinstance(target, dict) else ""
+        skipped = str(self.update_state.get("skipped_version") or "")
+        has_update = bool(ver) and skipped != ver
+        self.btn_update_side.set_state(busy=self.update_checking, has_update=has_update, version=self.app_version)
+        self.btn_update_side.setEnabled(not (self._closing or self._updating))
+        if has_update:
+            self.btn_update_side.setToolTip(f"发现新版本 V{ver}，点击检查并查看完整更新日志")
+        else:
+            self.btn_update_side.setToolTip("检查 BatteryScope Ultra 最新版本（无需访问 GitHub）")
+
+    def _check_updates_from_sidebar(self):
+        if self._closing or self._updating:
+            return
+        self.check_updates(auto=False)
+
     def _set_update_ui(self, text: str | None = None, pill: tuple | None = None):
         if text is not None:
             self.update_status_text = text
@@ -5626,6 +5962,7 @@ class MainWindow(QMainWindow):
             self.update_pill = pill
         if hasattr(self, "page_set"):
             self.page_set.refresh_update()
+        self._sync_sidebar_update()
 
     def toggle_auto_update(self):
         if self._closing or self._updating:
@@ -5636,6 +5973,7 @@ class MainWindow(QMainWindow):
         else:
             self.update_state = updater.save_state({"auto_check": new})
         self.page_set.refresh_update()
+        self._sync_sidebar_update()
         self.toast("已开启启动时自动检查更新。" if new else "已关闭启动时自动检查更新。")
 
     def _auto_update_check(self):

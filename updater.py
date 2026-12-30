@@ -542,9 +542,9 @@ def startup_changelog(docs_dir: Path, current_version: str, *, legacy_data_exist
         if last and last < cur:
             from_version = format_version(last)
             reason = "upgrade"
-        elif not state.get("last_run_version") and legacy_data_exists:
+        elif not state.get("last_run_version"):
             from_version = None
-            reason = "manual_upgrade"
+            reason = "manual_upgrade" if legacy_data_exists else "first_run"
     if not reason:
         return None
     notes = local_changelogs(docs_dir, from_version, format_version(cur))

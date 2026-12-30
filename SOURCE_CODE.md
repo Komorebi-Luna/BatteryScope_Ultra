@@ -1,8 +1,8 @@
-# BatteryScope Ultra V4.3.2 对应源码与重建
+# BatteryScope Ultra V4.3.3 对应源码与重建
 
-在提供 Windows ZIP 的同一 GitHub Release（`v4.3.2`）的 Assets 区域免费下载下列三个源码归档及 `SHA256SUMS.txt`。请在二进制可下载期间持续提供这些文件。通过其他渠道再分发时，也请提供对应源码及许可证。
+在提供 Windows ZIP 的同一 GitHub Release（`v4.3.3`）的 Assets 区域免费下载下列三个源码归档及 `SHA256SUMS.txt`。请在二进制可下载期间持续提供这些文件。通过其他渠道再分发时，也请提供对应源码及许可证。
 
-- `BatteryScope_Ultra_V4.3.2_Source.zip` 与该标签的 Git 树一致，包括应用源码、原生模块输入、更新模块与 Win32 更新助手源码（`updater.py`、`scripts/updater_helper.c`）、构建和测试脚本、依赖锁定清单及素材。项目代码适用 [GPL-3.0-only](LICENSE)。按 [README](README.md) 在 Windows x64 的全新目录中运行 `scripts/build_official.py`（会先用 Zig 编译更新助手，再编译原生模块并打包）。每次正式发布还需更新仓库根目录的 `update.json` 并在 Release Assets 中附加 `CHANGELOG-Vx.y.z.md`，供应用内更新与完整更新日志使用。PyInstaller 6.22.3 上游源码见 <https://github.com/pyinstaller/pyinstaller/tree/v6.22.3>。
+- `BatteryScope_Ultra_V4.3.3_Source.zip` 与该标签的 Git 树一致，包括应用源码、原生模块输入、更新模块与 Win32 更新助手源码（`updater.py`、`scripts/updater_helper.c`）、构建和测试脚本、依赖锁定清单及素材。项目代码适用 [GPL-3.0-only](LICENSE)。按 [README](README.md) 在 Windows x64 的全新目录中运行 `scripts/build_official.py`（会先用 Zig 编译更新助手，再编译原生模块并打包）。每次正式发布还需更新仓库根目录的 `update.json` 并在 Release Assets 中附加 `CHANGELOG-Vx.y.z.md`，供应用内更新与完整更新日志使用。PyInstaller 6.22.3 上游源码见 <https://github.com/pyinstaller/pyinstaller/tree/v6.22.3>。
 - Qt 6.12.1（含 Qt Base、SVG、Image Formats 等）[qt-everywhere-src-6.12.1.tar.xz](https://download.qt.io/archive/qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz)，SHA-256 `cedb7a6dd4aec5d1c9d03df46028a523c9a274869528a6f3041667f47d14966f`。
 - Qt for Python 6.12.1（PySide6 和 Shiboken6）[pyside-setup-everywhere-src-6.12.1.tar.xz](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz)，SHA-256 `0aa1cc6fccad1a3d326c01a793597d2c7cc9c81a9da2c2dd37e5d0bab04f2300`。
 

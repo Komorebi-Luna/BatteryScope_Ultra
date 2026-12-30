@@ -255,10 +255,14 @@ class UpdateCore(unittest.TestCase):
         state_dir.mkdir()
         with patch.object(updater, "app_state_dir", return_value=state_dir):
             self.assertEqual(updater.load_state()["auto_check"], True)
-            # fresh install: no dialog
-            self.assertIsNone(updater.startup_changelog(docs, "4.3.2"))
+            # first ever launch (fresh extraction): show the current version full changelog once
+            first = updater.startup_changelog(docs, "4.3.2")
+            self.assertEqual(first["reason"], "first_run")
+            self.assertIsNone(first["from_version"])
+            self.assertEqual([x["version"] for x in first["notes"]], ["4.3.2"])
             updater.mark_version_seen("4.3.2")
             self.assertEqual(updater.load_state()["last_run_version"], "4.3.2")
+            self.assertIsNone(updater.startup_changelog(docs, "4.3.2"))
             # pending marker (external updater) triggers the new version full log
             updater.write_pending_update("4.3.2", "4.3.3")
             info = updater.startup_changelog(docs, "4.3.3")
@@ -274,12 +278,14 @@ class UpdateCore(unittest.TestCase):
             updater.save_state({"last_run_version": "4.3.1"})
             info2 = updater.startup_changelog(docs, "4.3.3")
             self.assertEqual([x["version"] for x in info2["notes"]], ["4.3.2", "4.3.3"])
-            # legacy install without state file but with existing data -> show current changelog once
+            # legacy install without state file but with existing data -> manual upgrade current changelog
             (state_dir / "update_state.json").unlink()
             info3 = updater.startup_changelog(docs, "4.3.2", legacy_data_exists=True)
             self.assertEqual(info3["reason"], "manual_upgrade")
             self.assertEqual([x["version"] for x in info3["notes"]], ["4.3.2"])
-            self.assertIsNone(updater.startup_changelog(docs, "4.3.2", legacy_data_exists=False))
+            info_fresh = updater.startup_changelog(docs, "4.3.2", legacy_data_exists=False)
+            self.assertEqual(info_fresh["reason"], "first_run")
+            self.assertEqual([x["version"] for x in info_fresh["notes"]], ["4.3.2"])
             # skipped version and auto check state persist
             updater.save_state({"skipped_version": "4.3.3", "auto_check": False})
             st = updater.load_state()
@@ -341,6 +347,46 @@ class UpdateUi(unittest.TestCase):
         finally:
             dlg.close()
             dlg.deleteLater()
+
+    def test_first_run_welcome_mode_and_sidebar_button(self):
+        info = {"from_version": None, "to_version": "4.3.3", "reason": "first_run",
+                "notes": [{"version": "4.3.3", "text": "# BatteryScope Ultra V4.3.3 更新日志\n\n- 首次启动也要显示完整日志"}]}
+        dlg = self.app.UpdateDialog(mode="updated", current_version="4.3.3", info=info)
+        try:
+            self.assertIn("首次启动也要显示完整日志", dlg.viewer.toPlainText())
+            titles = [w.text() for w in dlg.findChildren(self.app.QLabel)]
+            self.assertTrue(any("欢迎使用" in t for t in titles), titles)
+            dlg.btn_ok.click()
+            self.assertEqual(dlg.choice, "ok")
+        finally:
+            dlg.close()
+            dlg.deleteLater()
+        win = self.app.MainWindow(demo=True)
+        try:
+            win.show()
+            _pump(self.qa, 50)
+            btn = win.btn_update_side
+            self.assertIsNotNone(btn)
+            self.assertTrue(btn.isVisible())
+            self.assertEqual(btn._version, "4.3.3")
+            self.assertFalse(btn._busy)
+            win._set_update_ui("发现新版本 V4.3.4。", ("发现新版本", self.app.theme.ACCENT))
+            win.update_latest = {"version": "4.3.4"}
+            win.update_checking = True
+            win._sync_sidebar_update()
+            self.assertTrue(btn._busy)
+            self.assertTrue(btn._has_update)
+            win.update_checking = False
+            win._sync_sidebar_update()
+            self.assertFalse(btn._busy)
+            calls = []
+            win.check_updates = lambda auto=False: calls.append(auto)
+            btn.click()
+            self.assertEqual(calls, [False])
+        finally:
+            win.close()
+            win.deleteLater()
+            _pump(self.qa, 30)
 
     def test_settings_update_card_and_auto_toggle(self):
         win = self.app.MainWindow(demo=True)
