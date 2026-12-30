@@ -31,6 +31,7 @@ a = Analysis(
     ],
     hiddenimports=[
         "charge",
+        "updater",
         "ui",
         "ui.theme",
         "ui.charts",
@@ -87,7 +88,7 @@ if native:
 pyz = PYZ(a.pure)
 
 _exe_kwargs = dict(
-    name="BatteryScope_Ultra_V4.3.1",
+    name="BatteryScope_Ultra",
     version=str(ROOT / "scripts" / "version.txt"),
     debug=False,
     bootloader_ignore_signals=False,
@@ -115,7 +116,7 @@ if os.getenv("BATTERYSCOPE_ONEDIR") == "1":
         strip=False,
         upx=False,
         upx_exclude=[],
-        name="BatteryScope_Ultra_V4.3.1",
+        name="BatteryScope_Ultra",
     )
 else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], **_exe_kwargs)

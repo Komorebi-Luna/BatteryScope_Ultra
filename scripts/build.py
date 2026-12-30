@@ -2,8 +2,8 @@
 """One-click PyInstaller build script for BatteryScope Ultra.
 
 Usage:
-    python scripts/build.py              # run tests, build onefile dist/BatteryScope_Ultra_V4.3.1.exe
-    python scripts/build.py --onedir     # run tests, build official onedir dist/BatteryScope_Ultra_V4.3.1/
+    python scripts/build.py              # run tests, build onefile dist/BatteryScope_Ultra.exe
+    python scripts/build.py --onedir     # run tests, build official onedir dist/BatteryScope_Ultra/
     python scripts/build.py --skip-test  # skip test runner and build directly
     python scripts/build.py --clean-only # remove build/ and dist/
 """
@@ -20,8 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = ROOT / "BatteryScope_Ultra.spec"
-EXE_NAME = "BatteryScope_Ultra_V4.3.1.exe"
-APP_NAME = "BatteryScope_Ultra_V4.3.1"
+EXE_NAME = "BatteryScope_Ultra.exe"
+APP_NAME = "BatteryScope_Ultra"
 DOC_FILES = ("使用说明.txt", "更新日志.txt", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "SOURCE_CODE.md", "PRIVACY.md", "SECURITY.md", "CONTRIBUTING.md")
 DOC_DIRS = ("LICENSES", "docs")
 
@@ -96,6 +96,12 @@ def main(argv: list[str] | None = None) -> int:
         exe_path = app_dir / EXE_NAME
         if not exe_path.is_file():
             raise FileNotFoundError(f"Expected output not found: {exe_path}")
+        helper = ROOT / "build" / "updater" / "BatteryScopeUpdater.exe"
+        if not helper.is_file():
+            raise FileNotFoundError(
+                "Expected updater helper missing: compile scripts/updater_helper.c or run scripts/build_official.py"
+            )
+        shutil.copy2(helper, app_dir / "_internal" / helper.name)
         copy_target = app_dir
     else:
         exe_path = dist_dir / EXE_NAME

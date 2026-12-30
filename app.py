@@ -32,6 +32,7 @@ if str(BASE) not in sys.path:
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
+    QObject,
     QPoint,
     QPointF,
     QPropertyAnimation,
@@ -77,6 +78,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -89,12 +91,14 @@ from PySide6.QtWidgets import (
 )
 
 import charge
+import updater
 import wireless
 from ui.wireless import PairingImage, WirelessWorker, WirelessTabs, RadioArt
 from ui import charts, report as report_mod, theme
 from ui.charts import LineChart, RatingBar
 from ui.optics import DeepGlass, HealthDial, PhoneArt, liquid_selector
 
+APP_VERSION = "4.3.2"
 AI_SEARCH_ENDPOINT = "https://www.qianwen.com/"
 
 SOURCE_LABEL = {
@@ -283,6 +287,37 @@ class MonitorWorker(QThread):
             wait_sec = max(0.05, next_tick - now)
             if self._stop_event.wait(wait_sec):
                 return
+
+
+class UpdateSignals(QObject):
+    checked = Signal(object)
+    progress = Signal(object)
+    downloaded = Signal(object)
+    failed = Signal(str)
+
+
+def _run_update_check(signals: UpdateSignals, current_version: str):
+    try:
+        res = updater.check_for_update(current_version)
+        signals.checked.emit({"ok": True, **res})
+    except Exception as exc:
+        signals.checked.emit({"ok": False, "error": str(exc) or "检查更新失败"})
+
+
+def _run_update_download(signals: UpdateSignals, target: dict, current_version: str, cancel_event):
+    try:
+        prep = updater.prepare_update(
+            target, current_version,
+            progress=lambda done, total: signals.progress.emit(
+                {"done": done, "total": total, "label": "正在下载更新包…"}),
+            status=lambda text: signals.progress.emit({"done": -1, "total": -1, "label": text}),
+            cancel=cancel_event,
+        )
+        signals.downloaded.emit(prep)
+    except updater.UpdateCancelled:
+        signals.failed.emit("已取消更新。")
+    except Exception as exc:
+        signals.failed.emit(str(exc) or "更新失败")
 
 
 # ────────────────────────────── 液态玻璃基础组件与动效 ──────────────────────────────
@@ -3625,6 +3660,32 @@ class SettingsPage(QWidget):
 
         card3.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         root.addWidget(card3)
+
+        # ── 卡片 4：版本与更新 ──
+        card4 = make_card(radius=22, strength=1.02)
+        lay4 = QVBoxLayout(card4)
+        lay4.setContentsMargins(22, 16, 22, 18)
+        lay4.setSpacing(10)
+        self.update_pill = Pill("未检查", theme.MUT, height=25)
+        lay4.addLayout(make_section_header("版本与更新", "refresh", theme.ACCENT, self.update_pill))
+        self.lbl_update_info = text_label("", "Dim")
+        self.lbl_update_info.setWordWrap(True)
+        self.lbl_update_info.setStyleSheet(f"color:{theme.INK2};font-size:12.4px;line-height:155%;")
+        lay4.addWidget(self.lbl_update_info)
+        self.lbl_update_status = text_label("", "Muted")
+        self.lbl_update_status.setWordWrap(True)
+        self.lbl_update_status.setStyleSheet(f"color:{theme.MUT};font-size:11.8px;line-height:150%;")
+        lay4.addWidget(self.lbl_update_status)
+        row4 = QHBoxLayout()
+        row4.setSpacing(8)
+        self.btn_update_check = button("检查更新", "refresh", lambda: self.win.check_updates(auto=False), height=35)
+        row4.addWidget(self.btn_update_check)
+        self.btn_update_auto = button("启动时自动检查：开启", "check", lambda: self.win.toggle_auto_update(), height=35)
+        row4.addWidget(self.btn_update_auto)
+        row4.addStretch(1)
+        lay4.addLayout(row4)
+        card4.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        root.addWidget(card4)
         root.addStretch(1)
 
     def license_dialog(self):
@@ -3652,6 +3713,25 @@ class SettingsPage(QWidget):
         self.cell_selector.set_value(entry.get("cells"))
         self.cell_selector.setEnabled(bool(model and not self.win.demo))
         self.save.setEnabled(bool(model and not self.win.demo))
+        self.refresh_update()
+
+    def refresh_update(self):
+        w = self.win
+        state = getattr(w, "update_state", {}) or {}
+        auto = bool(state.get("auto_check", True))
+        self.btn_update_auto.setText("启动时自动检查：开启" if auto else "启动时自动检查：关闭")
+        self.lbl_update_info.setText(
+            f"当前版本 BatteryScope Ultra V{getattr(w, 'app_version', APP_VERSION)} · "
+            "更新来源：GitHub Releases（内置 CDN / 镜像多线路自动回退，无需代理）。"
+            "自动检查只读取发布信息；点「立即更新」后下载校验并原目录覆盖程序文件，data 与本机记录保留。"
+        )
+        status = getattr(w, "update_status_text", "") or "尚未检查更新。"
+        self.lbl_update_status.setText(status)
+        checking = bool(getattr(w, "update_checking", False))
+        self.btn_update_check.setEnabled(not checking and not getattr(w, "_closing", False))
+        self.btn_update_check.setText("正在检查…" if checking else "检查更新")
+        pill_text, pill_color = getattr(w, "update_pill", ("未检查", theme.MUT))
+        self.update_pill.set(pill_text, pill_color)
 
 
 # ────────────────────────────── 弹窗与悬浮液态玻璃菜单 ──────────────────────────────
@@ -4263,6 +4343,40 @@ class GlassDialog(QDialog):
             self._fade_anim = anim
 
 
+def markdown_css() -> str:
+    """Readable rich-text styles shared by the license and update-changelog viewers."""
+    mono = theme.mono_font_family()
+    return f"""
+        body {{ color: #33415F; font-size: 12.5px; }}
+        h1 {{ color: #172343; font-size: 19px; font-weight: 700; margin-top: 2px; margin-bottom: 10px; }}
+        h2 {{ color: #22325A; font-size: 14.5px; font-weight: 700; margin-top: 15px; margin-bottom: 7px; }}
+        h3 {{ color: #2D3D66; font-size: 13px; font-weight: 700; margin-top: 11px; margin-bottom: 5px; }}
+        p {{ color: #33415F; font-size: 12.5px; margin-top: 4px; margin-bottom: 8px; }}
+        li {{ color: #33415F; font-size: 12.5px; margin-top: 2px; margin-bottom: 1px; }}
+        a {{ color: #4B5EE8; text-decoration: none; }}
+        code {{ font-family: '{mono}'; font-size: 11.3px; color: #35456D; background-color: #EEF2FF; }}
+        pre {{ font-family: '{mono}'; font-size: 11.3px; color: #33415F; background-color: #F3F6FF; padding: 8px; }}
+        th {{ color: #1F2D50; font-size: 11.8px; font-weight: 700; background-color: #E9EEFF; padding: 5px 6px; border: 1px solid #D6DEF7; }}
+        td {{ color: #33415F; font-size: 11.5px; padding: 5px 6px; border: 1px solid #DCE3F7; }}
+        blockquote {{ color: #4C5B7A; margin-left: 10px; }}
+    """
+
+
+def style_markdown_viewer(viewer: QTextBrowser, object_name: str = "LicenseText") -> None:
+    viewer.setObjectName(object_name)
+    viewer.setReadOnly(True)
+    viewer.setOpenLinks(False)
+    viewer.setOpenExternalLinks(False)
+    viewer.setFrameShape(QFrame.NoFrame)
+    viewer.setMinimumHeight(260)
+    viewer.setStyleSheet(
+        f"QTextBrowser#{object_name} {{ background: transparent; border: none; padding: 2px 8px 6px 2px; "
+        "color: #33415F; selection-background-color: rgba(90, 108, 246, 0.22); selection-color: #172343; }"
+    )
+    viewer.viewport().setAutoFillBackground(False)
+    viewer.document().setDocumentMargin(4)
+
+
 class LicenseDialog(GlassDialog):
     """与主界面同款的液态玻璃许可查看器：只读预览本地 Markdown / 纯文本文档。"""
 
@@ -4277,21 +4391,7 @@ class LicenseDialog(GlassDialog):
 
     @staticmethod
     def _md_css() -> str:
-        mono = theme.mono_font_family()
-        return f"""
-        body {{ color: #33415F; font-size: 12.5px; }}
-        h1 {{ color: #172343; font-size: 19px; font-weight: 700; margin-top: 2px; margin-bottom: 10px; }}
-        h2 {{ color: #22325A; font-size: 14.5px; font-weight: 700; margin-top: 15px; margin-bottom: 7px; }}
-        h3 {{ color: #2D3D66; font-size: 13px; font-weight: 700; margin-top: 11px; margin-bottom: 5px; }}
-        p {{ color: #33415F; font-size: 12.5px; margin-top: 4px; margin-bottom: 8px; }}
-        li {{ color: #33415F; font-size: 12.5px; margin-top: 2px; margin-bottom: 1px; }}
-        a {{ color: #4B5EE8; text-decoration: none; }}
-        code {{ font-family: '{mono}'; font-size: 11.3px; color: #35456D; background-color: #EEF2FF; }}
-        pre {{ font-family: '{mono}'; font-size: 11.3px; color: #33415F; background-color: #F3F6FF; padding: 8px; }}
-        th {{ color: #1F2D50; font-size: 11.8px; font-weight: 700; background-color: #E9EEFF; padding: 5px 6px; border: 1px solid #D6DEF7; }}
-        td {{ color: #33415F; font-size: 11.5px; padding: 5px 6px; border: 1px solid #DCE3F7; }}
-        blockquote {{ color: #4C5B7A; margin-left: 10px; }}
-    """
+        return markdown_css()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -4422,12 +4522,277 @@ class LicenseDialog(GlassDialog):
         self.viewer.verticalScrollBar().setValue(0)
 
 
+class UpdateDialog(GlassDialog):
+    """玻璃更新弹窗：发现新版本、已是最新版本、或更新后首次启动的完整更新日志。"""
+
+    def __init__(self, *, mode: str, current_version: str, target: dict | None = None,
+                 info: dict | None = None, parent=None):
+        super().__init__(parent)
+        self.mode = mode
+        self.choice = "later"
+        self.target = target or {}
+        self.info = info or {}
+        notes = []
+        if mode == "prompt":
+            ver = str(self.target.get("version") or "")
+            self.version = ver
+            notes = list(self.target.get("notes") or [])
+            if not notes and self.target.get("body"):
+                notes = [{"version": ver, "text": str(self.target.get("body"))}]
+            heading = f"发现新版本 · BatteryScope Ultra V{ver}"
+            size = int((self.target.get("zip_asset") or {}).get("size") or 0)
+            subtitle = f"当前版本 V{current_version}  ·  新版本 V{ver}"
+            if size:
+                subtitle += f"  ·  安装包约 {size / 1048576:.1f} MB"
+            pill_text, pill_color = "发现新版本", theme.ACCENT
+            icon, icon_color = "spark", theme.ACCENT
+            meta_hint = "完整更新日志 · 确认后自动下载并覆盖安装"
+            footer_note = "点击「立即更新」后会下载并校验安装包，自动退出并通过更新助手覆盖程序文件；data 目录与本机记录会保留。"
+            self.release_url = str(self.target.get("html_url") or
+                                   f"https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/tag/v{ver}")
+            win_title = f"发现新版本 · BatteryScope Ultra V{ver}"
+        elif mode == "updated":
+            from_ver = self.info.get("from_version")
+            to_ver = str(self.info.get("to_version") or current_version)
+            self.version = to_ver
+            notes = list(self.info.get("notes") or [])
+            subtitle = (f"从 V{from_ver} 升级到 V{to_ver}  ·  以下是本次完整更新日志" if from_ver
+                        else f"当前版本 V{to_ver}  ·  以下是本次完整更新日志")
+            heading = f"已更新至 BatteryScope Ultra V{to_ver}"
+            pill_text, pill_color = "更新完成", theme.GOOD
+            icon, icon_color = "check", theme.GOOD
+            meta_hint = "完整更新日志 · 仅更新后首次启动显示"
+            footer_note = "更新日志已保存在安装包 docs 目录；关闭后不再重复弹出。"
+            self.release_url = f"https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/tag/v{to_ver}"
+            win_title = f"已更新至 V{to_ver}"
+        else:
+            self.version = str(current_version)
+            heading = f"已是最新版本 · BatteryScope Ultra V{self.version}"
+            subtitle = "当前已安装最新正式版本，无需更新。"
+            pill_text, pill_color = "已是最新", theme.GOOD
+            icon, icon_color = "check", theme.GOOD
+            meta_hint = "版本信息"
+            footer_note = "更新来源：GitHub Releases；可在设置中关闭启动时自动检查。"
+            self.release_url = "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases"
+            win_title = "已是最新版本"
+
+        self.notes_text = updater.combine_notes(notes) if notes else ""
+        if mode == "latest":
+            self.notes_text = f"# 已是最新版本\n\n当前版本：**BatteryScope Ultra V{self.version}**\n\n未发现可用的新版本。"
+        if not self.notes_text:
+            self.notes_text = f"# BatteryScope Ultra V{self.version} 更新日志\n\n未获取到更新说明文本。"
+
+        self.setWindowTitle(win_title)
+        self.resize(920, 690)
+        self.setMinimumSize(820, 580)
+        self.body.setContentsMargins(25, 20, 25, 20)
+        self.body.setSpacing(10)
+
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        header.addWidget(IconBadge(icon, icon_color, 44))
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        title = text_label(heading)
+        title.setWordWrap(True)
+        title.setStyleSheet("color:#172343;font-size:20px;font-weight:700;background:transparent;")
+        names.addWidget(title)
+        sub = text_label(subtitle, "Muted")
+        sub.setWordWrap(True)
+        sub.setStyleSheet(f"color:{theme.MUT};font-size:11.8px;background:transparent;")
+        names.addWidget(sub)
+        header.addLayout(names, 1)
+        header.addWidget(Pill(pill_text, pill_color, height=26))
+        header.addSpacing(30)
+        self.body.addLayout(header)
+
+        info_card = make_card(radius=16, strength=0.95)
+        bar = QHBoxLayout(info_card)
+        bar.setContentsMargins(15, 9, 14, 10)
+        bar.setSpacing(10)
+        bar.addWidget(IconBadge("refresh" if mode == "prompt" else "book", theme.ACCENT_2, 24))
+        info_names = QVBoxLayout()
+        info_names.setSpacing(1)
+        info_title = text_label(f"BatteryScope Ultra V{self.version}", "CardTitle")
+        info_title.setStyleSheet(f"color:{theme.INK};font-size:12.8px;font-weight:700;background:transparent;")
+        info_names.addWidget(info_title)
+        info_hint = text_label(meta_hint, "Muted")
+        info_hint.setStyleSheet(f"color:{theme.MUT};font-size:11px;background:transparent;")
+        info_names.addWidget(info_hint)
+        bar.addLayout(info_names, 1)
+        self.body.addWidget(info_card)
+
+        viewer_card = make_card(radius=18, strength=0.98)
+        frame = QVBoxLayout(viewer_card)
+        frame.setContentsMargins(16, 10, 12, 12)
+        frame.setSpacing(6)
+        meta = QHBoxLayout()
+        meta.setSpacing(10)
+        self.log_label = text_label("完整更新日志", "Mono")
+        self.log_label.setStyleSheet(
+            f"color:{theme.INK};font-family:'{theme.mono_font_family()}';font-size:11.8px;font-weight:600;"
+        )
+        meta.addWidget(self.log_label, 1)
+        self.version_count = text_label("", "Muted")
+        self.version_count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.version_count.setStyleSheet(f"color:{theme.MUT};font-size:11px;")
+        meta.addWidget(self.version_count, 1)
+        frame.addLayout(meta)
+        frame.addWidget(make_rule())
+        self.viewer = QTextBrowser()
+        style_markdown_viewer(self.viewer, "UpdateChangelog")
+        self.viewer.setMinimumHeight(290)
+        self.viewer.document().setDefaultStyleSheet(markdown_css())
+        self.viewer.setMarkdown(self.notes_text)
+        names_in_notes = [n for n in (notes or []) if str(n.get("version") or "")]
+        if len(names_in_notes) > 1:
+            self.version_count.setText(f"共 {len(names_in_notes)} 个版本 · 只读 · 可滚动")
+        else:
+            self.version_count.setText("只读 · 可滚动")
+        frame.addWidget(self.viewer, 1)
+        self.body.addWidget(viewer_card, 1)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(2, 2, 0, 0)
+        footer.setSpacing(8)
+        note = text_label(footer_note, "Muted")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{theme.MUT};font-size:11px;")
+        footer.addWidget(note, 1)
+        if mode == "prompt":
+            self.btn_later = button("稍后", "info", lambda: self._choose("later"), height=36)
+            self.btn_skip = button("跳过此版本", "close", lambda: self._choose("skip"), height=36)
+            self.btn_update = button("立即更新", "bolt", lambda: self._choose("update"), True, 36)
+            footer.addWidget(self.btn_later)
+            footer.addWidget(self.btn_skip)
+            footer.addWidget(self.btn_update)
+        else:
+            self.btn_page = button("查看发布页", "export", self._open_release_page, height=36)
+            self.btn_ok = button("知道了", "check", lambda: self._choose("ok"), True, 36)
+            footer.addWidget(self.btn_page)
+            footer.addWidget(self.btn_ok)
+        self.body.addLayout(footer)
+
+    def _choose(self, choice: str):
+        self.choice = choice
+        self.accept()
+
+    def _open_release_page(self):
+        if self.release_url:
+            QDesktopServices.openUrl(QUrl(self.release_url))
+
+
+class UpdateProgressDialog(GlassDialog):
+    """Download / verify / staging progress with cancel support."""
+
+    cancelled = Signal()
+
+    def __init__(self, version: str, parent=None):
+        super().__init__(parent)
+        self.version = str(version)
+        self._running = True
+        self._cancelled = False
+        self.setWindowTitle(f"正在更新 · BatteryScope Ultra V{self.version}")
+        self.resize(580, 350)
+        self.setMinimumWidth(540)
+        self.body.setContentsMargins(25, 21, 25, 21)
+        self.body.setSpacing(12)
+
+        header = QHBoxLayout()
+        header.setSpacing(12)
+        header.addWidget(IconBadge("refresh", theme.ACCENT, 44))
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        title = text_label(f"正在更新到 BatteryScope Ultra V{self.version}")
+        title.setWordWrap(True)
+        title.setStyleSheet("color:#172343;font-size:20px;font-weight:700;background:transparent;")
+        names.addWidget(title)
+        sub = text_label("下载并校验安装包，完成后自动退出、覆盖程序文件并重启。", "Muted")
+        sub.setWordWrap(True)
+        sub.setStyleSheet(f"color:{theme.MUT};font-size:11.8px;background:transparent;")
+        names.addWidget(sub)
+        header.addLayout(names, 1)
+        header.addSpacing(30)
+        self.body.addLayout(header)
+
+        card = make_card(radius=18, strength=0.98)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+        self.status = text_label("准备中…", "Dim")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet(f"color:{theme.INK};font-size:13px;font-weight:600;")
+        lay.addWidget(self.status)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.setValue(0)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(10)
+        self.bar.setStyleSheet(
+            "QProgressBar { background: rgba(255,255,255,0.55); border: 1px solid rgba(255,255,255,0.92); "
+            "border-radius: 6px; }"
+            "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 #5A6CF6, stop:1 #8E6DF7); border-radius: 5px; }"
+        )
+        lay.addWidget(self.bar)
+        self.detail = text_label("", "Muted")
+        self.detail.setStyleSheet(f"color:{theme.MUT};font-size:11.5px;")
+        lay.addWidget(self.detail)
+        note = text_label("更新期间请保持网络连接。校验或启动失败时会自动恢复旧版本；data 目录不会删除。", "Muted")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{theme.MUT};font-size:11.2px;line-height:150%;")
+        lay.addWidget(note)
+        self.body.addWidget(card, 1)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(2, 2, 0, 0)
+        footer.addStretch(1)
+        self.btn_cancel = button("取消", "close", self._cancel, height=34)
+        footer.addWidget(self.btn_cancel)
+        self.body.addLayout(footer)
+
+    def on_progress(self, data):
+        if not isinstance(data, dict) or self._cancelled:
+            return
+        label = str(data.get("label") or "")
+        if label:
+            self.status.setText(label)
+        done, total = data.get("done"), data.get("total")
+        if isinstance(done, int) and done >= 0 and isinstance(total, int) and total > 0:
+            self.bar.setRange(0, 100)
+            self.bar.setValue(min(100, int(done * 100 / total)))
+            self.detail.setText(f"{done / 1048576:.1f} / {total / 1048576:.1f} MB")
+        else:
+            self.bar.setRange(0, 0)
+            self.detail.setText("")
+
+    def _cancel(self):
+        if self._cancelled:
+            return
+        self._cancelled = True
+        self.btn_cancel.setEnabled(False)
+        self.status.setText("正在取消…")
+        self.bar.setRange(0, 0)
+        self.cancelled.emit()
+
+    def finish(self):
+        self._running = False
+        self.accept()
+
+    def closeEvent(self, event):
+        if self._running:
+            self._cancel()
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+
 class WirelessDialog(GlassDialog):
     """Wireless operations run on one cancellable worker, including mDNS polling."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("无线调试 · BatteryScope Ultra V4.3.1")
+        self.setWindowTitle(f"无线调试 · BatteryScope Ultra V{APP_VERSION}")
         self.setFixedWidth(730)
         self.body.setContentsMargins(25, 19, 25, 19)
         self.body.setSpacing(9)
@@ -5097,6 +5462,25 @@ class MainWindow(QMainWindow):
         self._collecting = False
         self._scanning = False
         self._config = charge.load_config() if not demo else {}
+        self.app_version = APP_VERSION
+        self.update_state = updater.load_state() if not demo else {
+            "auto_check": True, "skipped_version": "", "last_run_version": "", "last_check_at": ""}
+        self.update_latest = None
+        self.update_checking = False
+        self.update_status_text = ""
+        self.update_pill = ("未检查", theme.MUT)
+        self._update_bridge = None
+        self._download_bridge = None
+        self._download_cancel = None
+        self._update_dialog = None
+        self._update_progress = None
+        self._update_download_result = None
+        self._update_download_error = ""
+        self._updating = False
+        self._legacy_data_before_start = False if demo else bool(
+            charge.CONFIG_JSON.exists() or charge.HISTORY_CSV.exists()
+            or (charge.DATA_DIR / "measurements").exists() or (charge.DATA_DIR / "snapshots").exists()
+        )
         self.scan_error = ""
         self._closing = False
         self._shown = False
@@ -5145,7 +5529,7 @@ class MainWindow(QMainWindow):
         edition = text_label("ULTRA")
         edition.setStyleSheet("color:#087456;font:700 11px 'Segoe UI';letter-spacing:1.8px;")
         labels.addWidget(edition)
-        ver = text_label("V4.3.1", "VersionBadge")
+        ver = text_label(f"V{APP_VERSION}", "VersionBadge")
         ver.setStyleSheet("color:#5A46D6;background:rgba(142,109,247,0.18);border:1px solid rgba(124,92,240,0.48);border-radius:6px;font:700 12px 'Segoe UI';padding:0 7px;")
         labels.addWidget(ver)
         labels.addStretch()
@@ -5226,10 +5610,244 @@ class MainWindow(QMainWindow):
             self._enter_demo()
         else:
             QTimer.singleShot(60, self.scan_devices)
+            if not os.environ.get("BATTERYSCOPE_NO_UPDATE_CHECK"):
+                QTimer.singleShot(900, self._startup_post_update)
+                QTimer.singleShot(3000, self._auto_update_check)
 
     def _set_footer_status(self, text: str, color: str = theme.MUT):
         self.lbl_footer.setText(text)
         self._foot_dot.set_color(color)
+
+    # ── 更新检查、原位覆盖安装与更新日志 ──
+    def _set_update_ui(self, text: str | None = None, pill: tuple | None = None):
+        if text is not None:
+            self.update_status_text = text
+        if pill is not None:
+            self.update_pill = pill
+        if hasattr(self, "page_set"):
+            self.page_set.refresh_update()
+
+    def toggle_auto_update(self):
+        if self._closing or self._updating:
+            return
+        new = not bool(self.update_state.get("auto_check", True))
+        if self.demo:
+            self.update_state = dict(self.update_state, auto_check=new)
+        else:
+            self.update_state = updater.save_state({"auto_check": new})
+        self.page_set.refresh_update()
+        self.toast("已开启启动时自动检查更新。" if new else "已关闭启动时自动检查更新。")
+
+    def _auto_update_check(self):
+        if self._closing or self.demo or self._updating:
+            return
+        if not bool(self.update_state.get("auto_check", True)):
+            return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(1600, self._auto_update_check)
+            return
+        self.check_updates(auto=True)
+
+    def check_updates(self, auto: bool = False):
+        if self._closing or self._updating:
+            return
+        if self.update_checking:
+            if not auto:
+                self.toast("正在检查更新，请稍候。")
+            return
+        if auto and QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(1600, self._auto_update_check)
+            return
+        self.update_checking = True
+        self._set_update_ui("正在检查更新…", ("检查中", theme.ACCENT))
+        bridge = UpdateSignals(self)
+        self._update_bridge = bridge
+        bridge.checked.connect(lambda res, a=auto, b=bridge: self._on_update_checked(res, auto=a, bridge=b))
+        threading.Thread(target=_run_update_check, args=(bridge, self.app_version), daemon=True).start()
+
+    def _on_update_checked(self, res: dict, *, auto: bool, bridge):
+        self.update_checking = False
+        if self._update_bridge is bridge:
+            self._update_bridge = None
+        try:
+            bridge.deleteLater()
+        except RuntimeError:
+            pass
+        if self._closing or self._updating:
+            return
+        now = datetime.now().isoformat(timespec="seconds")
+        if not res or not res.get("ok"):
+            err = str((res or {}).get("error") or "检查更新失败")
+            if not self.demo:
+                self.update_state = updater.save_state({"last_check_at": now})
+            self._set_update_ui(f"检查失败：{err}", ("检查失败", theme.WARN_DEEP))
+            if not auto:
+                self.toast(f"检查更新失败：{err}", True)
+            return
+        if not self.demo:
+            self.update_state = updater.save_state({"last_check_at": now})
+        else:
+            self.update_state = dict(self.update_state, last_check_at=now)
+        target = res.get("target")
+        if not target:
+            self.update_latest = None
+            self._set_update_ui(f"已是最新版本 V{self.app_version}。", ("已是最新", theme.GOOD))
+            if not auto:
+                self._show_update_dialog("latest")
+            return
+        ver = str(target.get("version") or "")
+        self.update_latest = target
+        self._set_update_ui(f"发现新版本 V{ver}。点击「检查更新」可再次查看完整更新日志。", ("发现新版本", theme.ACCENT))
+        if auto and str(self.update_state.get("skipped_version") or "") == ver:
+            return
+        self._show_update_dialog("prompt", target=target)
+
+    def _show_update_dialog(self, mode: str, target: dict | None = None, info: dict | None = None):
+        if self._closing or self._updating or self._update_dialog is not None:
+            return
+        try:
+            dlg = UpdateDialog(mode=mode, current_version=self.app_version, target=target, info=info, parent=self)
+        except Exception as exc:
+            self.toast(f"无法打开更新窗口：{exc}", True)
+            return
+        self._update_dialog = dlg
+        try:
+            dlg.exec()
+        finally:
+            choice = dlg.choice
+            self._update_dialog = None
+            dlg.deleteLater()
+        if self._closing or self._updating:
+            return
+        if mode == "prompt" and target:
+            ver = str(target.get("version") or "")
+            if choice == "skip":
+                if self.demo:
+                    self.update_state = dict(self.update_state, skipped_version=ver)
+                else:
+                    self.update_state = updater.save_state({"skipped_version": ver})
+                self._set_update_ui(f"已跳过 V{ver}，可在设置中手动检查更新。", ("已跳过", theme.MUT))
+            elif choice == "update":
+                self.start_update(target)
+            else:
+                self._set_update_ui(f"发现新版本 V{ver}，稍后可在设置中检查更新。", ("发现新版本", theme.ACCENT))
+
+    def _startup_post_update(self):
+        if self._closing or self.demo:
+            return
+        if QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(900, self._startup_post_update)
+            return
+        try:
+            info = updater.startup_changelog(charge.APP_DIR / "docs", self.app_version,
+                                             legacy_data_exists=self._legacy_data_before_start)
+        except Exception:
+            info = None
+        if not info:
+            try:
+                updater.mark_version_seen(self.app_version)
+            except Exception:
+                pass
+            updater.cleanup_stale_updates()
+            return
+        try:
+            self._show_update_dialog("updated", info=info)
+        finally:
+            try:
+                updater.mark_version_seen(self.app_version)
+            except Exception:
+                pass
+            updater.cleanup_stale_updates()
+
+    def start_update(self, target: dict | None = None):
+        target = target or self.update_latest
+        if not target or self._closing or self._updating or self._update_progress is not None:
+            return
+        ver = str(target.get("version") or "")
+        if self.demo:
+            self.toast("演示模式不执行更新。", True)
+            return
+        if not getattr(sys, "frozen", False):
+            self.toast("源码运行模式不执行覆盖更新，请使用正式发布包。", True)
+            return
+        helper_src = Path(getattr(sys, "_MEIPASS", charge.APP_DIR)) / updater.HELPER_NAME
+        if not helper_src.is_file():
+            helper_src = charge.APP_DIR / "_internal" / updater.HELPER_NAME
+        if not helper_src.is_file():
+            self.toast("更新组件缺失，请重新下载完整发布包。", True)
+            return
+        dlg = UpdateProgressDialog(ver, self)
+        bridge = UpdateSignals(self)
+        cancel = threading.Event()
+        self._download_bridge = bridge
+        self._download_cancel = cancel
+        self._update_progress = dlg
+        self._update_download_result = None
+        self._update_download_error = ""
+        bridge.progress.connect(dlg.on_progress)
+        bridge.downloaded.connect(self._on_update_downloaded)
+        bridge.failed.connect(self._on_update_download_failed)
+        dlg.cancelled.connect(cancel.set)
+        threading.Thread(target=_run_update_download,
+                         args=(bridge, target, self.app_version, cancel), daemon=True).start()
+        dlg.exec()
+        self._update_progress = None
+        self._download_cancel = None
+        if self._download_bridge is bridge:
+            self._download_bridge = None
+        try:
+            bridge.deleteLater()
+        except RuntimeError:
+            pass
+        if self._closing or self._updating:
+            return
+        prep = self._update_download_result
+        err = self._update_download_error
+        if prep is not None:
+            self.apply_update(prep)
+        elif err:
+            if "取消" in err:
+                self._set_update_ui("已取消更新。", ("已取消", theme.MUT))
+                self.toast("已取消更新。")
+            else:
+                self._set_update_ui(f"更新失败：{err}", ("更新失败", theme.WARN_DEEP))
+                self.toast(f"更新失败：{err}", True)
+
+    def _on_update_downloaded(self, prep: dict):
+        self._update_download_result = prep
+        if self._update_progress is not None:
+            self._update_progress.finish()
+
+    def _on_update_download_failed(self, msg: str):
+        self._update_download_error = str(msg or "更新失败")
+        if self._update_progress is not None:
+            self._update_progress.finish()
+
+    def apply_update(self, prep: dict):
+        if self._closing or self._updating or not prep:
+            return
+        target_dir = charge.APP_DIR
+        helper_src = Path(getattr(sys, "_MEIPASS", charge.APP_DIR)) / updater.HELPER_NAME
+        if not helper_src.is_file():
+            helper_src = target_dir / "_internal" / updater.HELPER_NAME
+        try:
+            helper = updater.stage_helper(helper_src)
+            updater.write_pending_update(self.app_version, prep["version"])
+            backup = target_dir.parent / f"{target_dir.name}.update-backup-{prep['version']}-{int(time.time())}"
+            log = updater.app_state_dir() / "updates" / "update.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            updater.launch_helper(helper, pid=os.getpid(), staging=Path(prep["staging"]),
+                                  target=target_dir, backup=backup, log=log,
+                                  old_version=self.app_version, new_version=prep["version"])
+        except Exception as exc:
+            updater.clear_pending_update()
+            self._set_update_ui(f"启动更新失败：{exc}", ("更新失败", theme.WARN_DEEP))
+            self.toast(f"启动更新失败：{exc}", True)
+            return
+        self._updating = True
+        self._set_update_ui(f"正在更新到 V{prep['version']}，程序即将自动重启…", ("正在更新", theme.ACCENT))
+        self.toast(f"正在更新到 V{prep['version']}，即将自动重启。")
+        QTimer.singleShot(150, self.close)
 
     def history(self, model=None):
         if self.demo:
@@ -5889,7 +6507,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("BatteryScope Ultra")
-    app.setApplicationVersion("4.3.1.0")
+    app.setApplicationVersion(f"{APP_VERSION}.0")
     font_ok = theme.load_fallback_font(resource_path("assets/BatteryScopeUI.ttf"), verify=check)
     icon_file = resource_path("assets/app.png")
     if icon_file.exists():
@@ -5912,12 +6530,20 @@ def main() -> int:
                  and win.page_measure.session.health is not None
                  and not win.page_measure.grab().isNull()
                  and font_ok and adb and charge.Adb(adb).run(["version"], timeout=10)[0] == 0
-                 and win.findChild(QLabel, "VersionBadge").text() == "V4.3.1"
-                 and not win.grab().isNull() and not app.windowIcon().isNull())
+                 and win.findChild(QLabel, "VersionBadge").text() == f"V{APP_VERSION}"
+                 and not win.grab().isNull() and not app.windowIcon().isNull()
+                 and win.page_set.btn_update_check.text() in ("检查更新", "正在检查…"))
         wifi_check.close()
         licenses = win.page_set.license_dialog()
         valid = valid and "GPL-3.0-only" in licenses.findChild(QTextBrowser, "LicenseText").toPlainText()
         licenses.close()
+        latest_dlg = UpdateDialog(mode="latest", current_version=APP_VERSION)
+        valid = valid and "已是最新版本" in latest_dlg.viewer.toPlainText()
+        latest_dlg.close()
+        helper_ok = True
+        if getattr(sys, "frozen", False):
+            helper_ok = (Path(getattr(sys, "_MEIPASS", charge.APP_DIR)) / updater.HELPER_NAME).is_file()
+        valid = valid and helper_ok and updater.parse_version(APP_VERSION) is not None
         if valid:
             import tempfile
             with tempfile.TemporaryDirectory(prefix="BatteryScope_") as directory:

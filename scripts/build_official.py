@@ -17,11 +17,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NATIVE_OUT = ROOT / "build" / "native"
+HELPER_SRC = ROOT / "scripts" / "updater_helper.c"
+HELPER_OUT = ROOT / "build" / "updater" / "BatteryScopeUpdater.exe"
 
 
 def run(cmd: list[str], *, env: dict | None = None, cwd: Path = ROOT) -> None:
     print("[official]", " ".join(cmd), flush=True)
     subprocess.check_call(cmd, cwd=str(cwd), env=env)
+
+
+def build_updater_helper() -> None:
+    zig = os.environ.get("ZIG_EXE", "zig")
+    HELPER_OUT.parent.mkdir(parents=True, exist_ok=True)
+    run([zig, "cc", "-target", "x86_64-windows-gnu", "-O2", "-s",
+         "-Wl,--subsystem,windows", str(HELPER_SRC), "-o", str(HELPER_OUT), "-lshell32"])
+    if not HELPER_OUT.is_file() or HELPER_OUT.stat().st_size < 10_000:
+        raise SystemExit("updater helper build failed")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     if NATIVE_OUT.exists():
         for p in list(NATIVE_OUT.rglob("*.pyd")) + list(NATIVE_OUT.rglob("*.c")):
             p.unlink()
+    build_updater_helper()
     run([sys.executable, str(ROOT / "scripts" / "compile_native.py")])
     pyds = {p.relative_to(NATIVE_OUT).as_posix() for p in NATIVE_OUT.rglob("*.pyd") if p.is_file()}
     expected = {"app.pyd", "charge.pyd", "wireless.pyd", "windows_runtime.pyd",
