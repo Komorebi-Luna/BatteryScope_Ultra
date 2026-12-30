@@ -132,25 +132,31 @@ class UpdateCore(unittest.TestCase):
         self.assertEqual(res3["source"], "github")
         self.assertEqual(res3["target"]["version"], "4.3.3")
 
-    def test_fetch_manifest_uses_first_valid_mirror(self):
-        docs = self.root / "docs"
-        docs.mkdir()
-        (docs / "CHANGELOG-V4.3.2.md").write_text("# V4.3.2\n\n- 内容", encoding="utf-8")
-        zp = self.root / "pkg.zip"
-        zp.write_bytes(b"z")
-        raw = json.dumps(updater.build_manifest("4.3.2", zp, docs))
+    def test_fetch_manifest_prefers_highest_version_across_routes(self):
+        def raw_manifest(ver: str, marker: str) -> str:
+            return json.dumps({
+                "schema": 1, "version": ver, "tag": f"v{ver}", "name": f"BatteryScope Ultra V{ver}",
+                "zip_name": f"BatteryScope_Ultra_V{ver}_Windows_x64.zip", "zip_size": 123,
+                "zip_sha256": "a" * 64,
+                "changelogs": [{"version": ver, "text": f"# BatteryScope Ultra V{ver} 更新日志\n\n- {marker}"}],
+            })
+
         calls = []
+        old = raw_manifest("4.3.2", "旧缓存")
+        new = raw_manifest("4.3.3", "新版本")
 
         def fake_text(url, timeout=8.0, limit=2_000_000):
             calls.append(url)
-            if "jsdelivr" in url and "fastly" in url:
-                return raw
+            if "ghfast.top" in url:
+                return old          # simulate a CDN/mirror still serving the previous manifest
+            if "gh-proxy.com" in url or "raw.githubusercontent.com" in url:
+                return new
             raise updater.UpdateError("blocked")
 
         with patch.object(updater, "_get_text", side_effect=fake_text):
             m = updater.fetch_manifest(timeout=1.0)
-        self.assertEqual(m["version"], "4.3.2")
-        self.assertTrue(any("fastly.jsdelivr.net" in u for u in calls))
+        self.assertEqual(m["version"], "4.3.3")
+        self.assertTrue(any("raw.githubusercontent.com" in u for u in calls))
         with patch.object(updater, "_get_text", side_effect=updater.UpdateError("offline")):
             with self.assertRaises(updater.UpdateError):
                 updater.fetch_manifest(timeout=0.5)

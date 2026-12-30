@@ -24,9 +24,6 @@ LATEST_URL = f"{RELEASES_URL}/latest"
 APP_EXE_NAME = "BatteryScope_Ultra.exe"
 HELPER_NAME = "BatteryScopeUpdater.exe"
 MANIFEST_URLS = (
-    "https://cdn.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@main/update.json",
-    "https://fastly.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@main/update.json",
-    "https://gcore.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@main/update.json",
     "https://raw.githubusercontent.com/Komorebi-Luna/BatteryScope_Ultra/main/update.json",
     "https://gh-proxy.com/https://raw.githubusercontent.com/Komorebi-Luna/BatteryScope_Ultra/main/update.json",
     "https://ghfast.top/https://raw.githubusercontent.com/Komorebi-Luna/BatteryScope_Ultra/main/update.json",
@@ -464,36 +461,44 @@ def notes_from_changelogs(changelogs: list[dict], current_version: str, target_v
 
 
 def _manifest_urls() -> list[str]:
-    bucket = int(time.time() // 300)
+    bucket = int(time.time() // 60)
     sep = "&" if "?" in MANIFEST_URLS[0] else "?"
     return [f"{url}{sep}t={bucket}" for url in MANIFEST_URLS]
 
 
 def fetch_manifest(timeout: float = 5.0) -> dict:
-    """Fetch update.json in parallel from CDN / raw / mirror routes; first valid wins."""
+    """Fetch update.json from raw/mirror routes; collect responses and pick the newest version.
+
+    Branch CDNs may keep serving a previous manifest for a while after a new release, so the
+    first successful response is not trusted blindly: highest valid version wins.
+    """
     errors = []
+    results = []
 
     def attempt(url: str):
-        text = _get_text(url, timeout=timeout, limit=2_000_000)
+        text = _get_text(url, timeout=min(4.0, timeout), limit=2_000_000)
         return normalize_manifest(json.loads(text))
 
     urls = _manifest_urls()
     pool = ThreadPoolExecutor(max_workers=len(urls))
     try:
         futures = {pool.submit(attempt, url): url for url in urls}
-        for future in as_completed(futures, timeout=timeout + 2):
-            try:
-                manifest = future.result()
-                for f in futures:
-                    f.cancel()
-                return manifest
-            except Exception as exc:
-                errors.append(f"{futures[future]}: {exc}")
-    except Exception as exc:
-        errors.append(str(exc))
+        try:
+            for future in as_completed(futures, timeout=min(4.0, timeout) + 1.2):
+                try:
+                    results.append(future.result())
+                except Exception as exc:
+                    errors.append(f"{futures[future]}: {exc}")
+                if len(results) + len(errors) >= len(futures):
+                    break
+        except Exception as exc:
+            errors.append(str(exc))
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    raise UpdateError("无法获取更新清单（所有更新线路均不可用）")
+    if not results:
+        raise UpdateError("无法获取更新清单（所有更新线路均不可用）")
+    results.sort(key=lambda m: parse_version(m.get("version")) or (0, 0, 0, 0), reverse=True)
+    return results[0]
 
 
 def check_for_update(current_version: str, *, timeout: float = 8.0) -> dict:
