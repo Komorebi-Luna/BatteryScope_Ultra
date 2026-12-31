@@ -48,6 +48,8 @@
       "sha256": "7b616932a8a09513f2539fae98395174853a06ebddf54fbeeaee60737e16cc68",
       "urls": [
         "https://cdn.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@v4.3.5/updates/BatteryScope_Ultra_V4.3.5_delta.zip",
+        "https://gcore.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@v4.3.5/updates/BatteryScope_Ultra_V4.3.5_delta.zip",
+        "https://testingcf.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@v4.3.5/updates/BatteryScope_Ultra_V4.3.5_delta.zip",
         "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/download/v4.3.5/BatteryScope_Ultra_V4.3.5_delta.zip"
       ]
     }
