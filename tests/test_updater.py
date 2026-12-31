@@ -80,8 +80,9 @@ class UpdateCore(unittest.TestCase):
         self.assertEqual(rel["zip_asset"]["url"], "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/download/v4.3.3/BatteryScope_Ultra_V4.3.3_Windows_x64.zip")
         self.assertEqual(rel["zip_sha256"], _sha(b"zip-bytes"))
         notes = updater.notes_from_changelogs(norm["changelogs"], "4.3.1", "4.3.3")
-        self.assertEqual([x["version"] for x in notes], ["4.3.2", "4.3.3"])
+        self.assertEqual([x["version"] for x in notes], ["4.3.3", "4.3.2"])
         joined = updater.combine_notes(notes)
+        self.assertLess(joined.index("版本 4.3.3 完整条目"), joined.index("版本 4.3.2 完整条目"))
         self.assertIn("版本 4.3.2 完整条目", joined)
         self.assertIn("版本 4.3.3 完整条目", joined)
         self.assertNotIn("版本 4.3.1 完整条目", joined)
@@ -284,7 +285,7 @@ class UpdateCore(unittest.TestCase):
             # jump multiple versions without marker -> all intermediate local changelogs
             updater.save_state({"last_run_version": "4.3.1"})
             info2 = updater.startup_changelog(docs, "4.3.3")
-            self.assertEqual([x["version"] for x in info2["notes"]], ["4.3.2", "4.3.3"])
+            self.assertEqual([x["version"] for x in info2["notes"]], ["4.3.3", "4.3.2"])
             # legacy install without state file but with existing data -> manual upgrade current changelog
             (state_dir / "update_state.json").unlink()
             info3 = updater.startup_changelog(docs, "4.3.2", legacy_data_exists=True)

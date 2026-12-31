@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 APP = "BatteryScope_Ultra"
 EXE = APP + ".exe"
-RELEASE_TAG = "V4.3.4"
+RELEASE_TAG = "V4.3.5"
 PREFIX = "BatteryScope Ultra/"
 SRC = ROOT / "dist" / APP
 OUT = ROOT / "release" / f"{APP}_{RELEASE_TAG}_Windows_x64.zip"
@@ -64,7 +64,7 @@ def validate(names: list[str]) -> None:
             raise ValueError(f"Unexpected top-level entry: {name}")
     needed = DOCS | NOTICES | {EXE, "docs/PROVENANCE.md", "docs/THIRD_PARTY_INVENTORY.md",
         "docs/CHANGELOG-V4.0.md", "docs/CHANGELOG-V4.1.md", "docs/CHANGELOG-V4.2.md", "docs/CHANGELOG-V4.3.md",
-        "docs/CHANGELOG-V4.3.1.md", "docs/CHANGELOG-V4.3.2.md", "docs/CHANGELOG-V4.3.3.md", "docs/CHANGELOG-V4.3.4.md",
+        "docs/CHANGELOG-V4.3.1.md", "docs/CHANGELOG-V4.3.2.md", "docs/CHANGELOG-V4.3.3.md", "docs/CHANGELOG-V4.3.4.md", "docs/CHANGELOG-V4.3.5.md",
         "docs/screenshots/monitor.png", "docs/screenshots/capacity-ai-search.png",
         "docs/screenshots/history-confidence.png", "docs/screenshots/charge-session.png",
         "_internal/BatteryScopeUpdater.exe",

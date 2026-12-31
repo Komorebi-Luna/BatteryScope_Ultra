@@ -98,7 +98,7 @@ from ui import charts, report as report_mod, theme
 from ui.charts import LineChart, RatingBar
 from ui.optics import DeepGlass, HealthDial, PhoneArt, liquid_selector
 
-APP_VERSION = "4.3.4"
+APP_VERSION = "4.3.5"
 AI_SEARCH_ENDPOINT = "https://www.qianwen.com/"
 
 SOURCE_LABEL = {

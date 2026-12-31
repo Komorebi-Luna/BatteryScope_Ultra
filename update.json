@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "repo": "Komorebi-Luna/BatteryScope_Ultra",
-  "version": "4.3.4",
-  "tag": "v4.3.4",
-  "name": "BatteryScope Ultra V4.3.4",
-  "published_at": "2026-12-30T23:45:00+08:00",
-  "zip_name": "BatteryScope_Ultra_V4.3.4_Windows_x64.zip",
-  "zip_size": 42647940,
-  "zip_sha256": "12718fed98fff37764fb81c65de18cda8062936c5b017c1da8812a58e7af31f3",
+  "version": "4.3.5",
+  "tag": "v4.3.5",
+  "name": "BatteryScope Ultra V4.3.5",
+  "published_at": "2026-12-31T13:26:00+08:00",
+  "zip_name": "BatteryScope_Ultra_V4.3.5_Windows_x64.zip",
+  "zip_size": 42649508,
+  "zip_sha256": "ce4d32005863cf1d7397b34c9bcefe9bab29a149f64b1fa280c419dbc20acff3",
   "changelogs": [
     {
       "version": "4.3.1",
@@ -32,17 +32,23 @@
       "tag": "v4.3.4",
       "title": "BatteryScope Ultra V4.3.4",
       "text": "# BatteryScope Ultra V4.3.4 更新日志\n\n- 新增增量更新：从 V4.3.3 升级到 V4.3.4 只需下载变化的程序文件（约 6–8 MB），不再每次下载 42.6 MB 完整包；更新助手按原目录覆盖变化文件并保留未变的 Qt/PySide 库与 `data/`，逐文件校验 SHA-256，失败或新版本自检不通过会自动回滚。\n- 更新下载不再只依赖直连 GitHub：增量包优先从 jsDelivr 标签 CDN 下载，同时保留 GitHub Release 直链与 gh-proxy / ghproxy.net 镜像兜底；下载顺序自动回退，所有文件强制校验 SHA-256。以后发布新版本可继续在 `update.json` 中提供 JS Delivr 标签地址与自定义镜像。\n- 下载器重做：读超时由 8 秒放宽到 30 秒，32 KB 小分块流式写入，支持 HTTP Range 断点续传与同线路重试，不再因网络稍慢或短暂中断就整包失败；移除实测已失效的 ghfast、moeyy、mirror.ghproxy 等线路。\n- 更新弹窗显示「增量更新 6.x MB」与大小胶囊，进度窗口提示支持断点续传；更新前完整更新日志、全新首次启动与升级后首次启动完整日志、左侧栏「检查更新」按钮和设置页更新卡片全部保留。\n- 更新清单只从 GitHub raw 与 gh-proxy 获取并比较版本号取最新，避免个别 CDN 缓存旧清单误报已是最新。\n- 本次不修改电池健康度、实时监控与充电测容核心逻辑。\n- 已通过 130 项自动化测试（新增增量包生成、校验、选择与安装交接测试）。\n\n### 使用建议\n\n- V4.3.3 及更早版本的用户建议手动升级一次到 V4.3.4（从网盘完整包或 GitHub 完整 ZIP 解压覆盖均可）；从 V4.3.4 起后续版本默认使用约 6–8 MB 的增量包，下载更快、更稳。\n- 正常启动后约 3 秒自动检查更新；也可点击左下角「检查更新」或「设置 → 版本与更新」手动检查；可在设置中关闭启动时自动检查。\n- 增量包只覆盖变化的程序文件与文档，保留 `data/`、容量基准、历史记录、测容摘要以及未变化的运行库；如更新失败会自动恢复旧版本。\n\n### 下载与兼容性\n\n- 下载 `BatteryScope_Ultra_V4.3.4_Windows_x64.zip`，完整解压得到 `BatteryScope Ultra/` 目录，双击其中的 `BatteryScope_Ultra.exe`。请保留同目录的 `_internal/` 文件夹。\n- 支持 Windows 10 1809 及以上版本和 Windows 11 x64。标准无线调试需 Android 11 及以上，老机型可用 USB。\n- 增量更新包同时托管在 jsDelivr 标签 CDN 与 GitHub Release Assets，无需打开 GitHub 或配置代理；若所有线路暂时不可用，界面会提示稍后重试，不影响本地功能。检测结果仅供参考，无法替代专业检测。"
+    },
+    {
+      "version": "4.3.5",
+      "tag": "v4.3.5",
+      "title": "BatteryScope Ultra V4.3.5",
+      "text": "# BatteryScope Ultra V4.3.5 更新日志\n\n- 修复跨多个版本升级时更新日志顺序错误：现在始终**最新版本显示在最上方**，旧版本按版本号从新到旧排列；更新前弹窗、更新后首次启动、手动检查与全新首次启动均使用同一顺序。\n- 例如从 V4.3.2 升级到 V4.3.4 时，依次显示 V4.3.4、V4.3.3；从 V4.3.3 升级到 V4.3.5 时，依次显示 V4.3.5、V4.3.4。\n- 保留 V4.3.4 全部增量更新能力：约 6–8 MB 增量包、jsDelivr 标签 CDN 优先、GitHub/ghproxy 兜底、30 秒超时与断点续传、SHA-256 校验、失败回滚。\n- 本次仅修复版本日志排序，不修改电池健康度、实时监控与充电测容核心逻辑。\n- 已通过 130 项自动化测试（包含多版本日志“最新在前”断言）。\n\n### 使用建议\n\n正常启动后约 3 秒自动检查更新，也可点击左下角「检查更新」或「设置 → 版本与更新」手动检查。跨版本升级时请从弹窗顶部开始阅读最新版本的完整更新日志，向下翻阅旧版本记录。\n\n### 下载与兼容性\n\n- 下载 `BatteryScope_Ultra_V4.3.5_Windows_x64.zip`，完整解压得到 `BatteryScope Ultra/` 目录，双击 `BatteryScope_Ultra.exe`，保留同目录 `_internal/`。\n- V4.3.4 用户会自动检测并只下载约 7 MB 的 V4.3.5 增量包；V4.3.3 及更早版本建议手动升级一次到新版。\n- 支持 Windows 10 1809 及以上与 Windows 11 x64；标准无线调试需 Android 11 及以上，老机型可用 USB。检测结果仅供参考，无法替代专业检测。"
     }
   ],
   "deltas": [
     {
-      "from": "4.3.3",
-      "to": "4.3.4",
-      "size": 7028992,
-      "sha256": "7a7c94df2352a7ed0656d6f2396cf380a4014779410fc83032351fc704cf08d5",
+      "from": "4.3.4",
+      "to": "4.3.5",
+      "size": 7026758,
+      "sha256": "7b616932a8a09513f2539fae98395174853a06ebddf54fbeeaee60737e16cc68",
       "urls": [
-        "https://cdn.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@v4.3.4/updates/BatteryScope_Ultra_V4.3.4_delta.zip",
-        "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/download/v4.3.4/BatteryScope_Ultra_V4.3.4_delta.zip"
+        "https://cdn.jsdelivr.net/gh/Komorebi-Luna/BatteryScope_Ultra@v4.3.5/updates/BatteryScope_Ultra_V4.3.5_delta.zip",
+        "https://github.com/Komorebi-Luna/BatteryScope_Ultra/releases/download/v4.3.5/BatteryScope_Ultra_V4.3.5_delta.zip"
       ]
     }
   ]

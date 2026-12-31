@@ -285,8 +285,8 @@ def _check_github_api(current_version: str, *, timeout: float = 8.0) -> dict:
         releases.append(latest)
     releases.sort(key=lambda r: parse_version(r["version"]) or (0, 0, 0, 0))
     notes = []
-    for rel in releases:
-        # Prefer the per-version CHANGELOG asset; every V4.3.2+ release also embeds the full text in body.
+    for rel in sorted(releases, key=lambda r: parse_version(r["version"]) or (0, 0, 0, 0), reverse=True):
+        # Newest release first; prefer the per-version CHANGELOG asset, body as fallback.
         text = ""
         if rel.get("changelog_asset"):
             try:
@@ -341,8 +341,11 @@ def local_changelogs(docs_dir: Path, from_version: str | None, to_version: str) 
         return []
     all_docs = collect_doc_changelogs(docs_dir, format_version(to_parts))
     if from_parts is None:
-        return [item for item in all_docs if parse_version(item["version"]) == to_parts]
-    return [item for item in all_docs if from_parts < parse_version(item["version"]) <= to_parts]
+        picked = [item for item in all_docs if parse_version(item["version"]) == to_parts]
+    else:
+        picked = [item for item in all_docs if from_parts < parse_version(item["version"]) <= to_parts]
+    picked.sort(key=lambda r: parse_version(r["version"]) or (0, 0, 0, 0), reverse=True)
+    return picked
 
 
 def build_manifest(version: str, zip_path: Path, docs_dir: Path, *,
@@ -514,7 +517,7 @@ def notes_from_changelogs(changelogs: list[dict], current_version: str, target_v
               and (parse_version(item["version"]) or (9, 9, 9, 9)) <= target]
     if not picked:
         picked = [item for item in changelogs if (parse_version(item["version"]) or (0, 0, 0, 0)) == target]
-    picked.sort(key=lambda r: parse_version(r["version"]) or (0, 0, 0, 0))
+    picked.sort(key=lambda r: parse_version(r["version"]) or (0, 0, 0, 0), reverse=True)
     return [dict(item) for item in picked]
 
 

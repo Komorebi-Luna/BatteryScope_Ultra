@@ -1,4 +1,4 @@
-# BatteryScope Ultra V4.3.4
+# BatteryScope Ultra V4.3.5
 
 **Windows 桌面端 Android 电池健康度与充电功率观测工具**：通过已授权的 ADB（USB 调试或无线调试）只读采集电池信息，测量满充容量、健康度、厂商 SOH，并显示实时充电功率曲线、导出检测报告。
 
@@ -13,13 +13,13 @@
 
 请到本仓库的 **Releases** 页面下载最新 Windows 发布包：
 
-- 文件名：`BatteryScope_Ultra_V4.3.4_Windows_x64.zip`
+- 文件名：`BatteryScope_Ultra_V4.3.5_Windows_x64.zip`
 - 解压后得到 `BatteryScope Ultra/` 目录，双击其中的 `BatteryScope_Ultra.exe` 即可运行（固定目录与固定主程序名，便于后续版本原位覆盖更新）
 - 系统要求：Windows 10（1809 及以上）/ Windows 11 x64。若电脑缺少微软 Visual C++ v14 x64 运行库，请先安装微软官方组件（安装时可能需要管理员权限） https://aka.ms/vs/17/release/vc_redist.x64.exe
 - 发布包采用 PyInstaller **onedir** 布局（exe + `_internal/` 依赖目录），Qt/PySide6 动态库为独立文件，便于审计与按 LGPL-3.0 替换
 - 发布包内包含 `使用说明.txt`、`更新日志.txt`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 与 `LICENSES/` 全部许可文本
 - 当前 exe 未做商业代码签名，Windows SmartScreen 可能提示“未知发布者”，请核对 Release 说明中的 SHA-256 后运行
-- **软件内自动更新（V4.3.2 起，V4.3.4 增量 + CDN）**：左侧栏左下角与「设置 → 版本与更新」均可检查更新；启动后后台检测新版本，发现新版本弹窗展示完整更新日志。V4.3.4 起默认只下载变化文件的增量包（约 6–8 MB），优先走 jsDelivr 标签 CDN，GitHub Release 直链与 gh-proxy / ghproxy.net 镜像兜底，支持 30 秒超时与断点续传；校验 SHA-256 后原目录覆盖变化文件，保留未变运行库与 `data/`，自检失败自动回滚；全新首次启动与更新后首次启动都会显示完整更新日志。V4.3.3 及更早版本建议手动升级一次到 V4.3.4，之后自动增量更新
+- **软件内自动更新（V4.3.2 起，V4.3.4 增量 + CDN）**：左侧栏左下角与「设置 → 版本与更新」均可检查更新；启动后后台检测新版本，发现新版本弹窗展示完整更新日志。V4.3.4 起默认只下载变化文件的增量包（约 6–8 MB），优先走 jsDelivr 标签 CDN，GitHub Release 直链与 gh-proxy / ghproxy.net 镜像兜底，支持 30 秒超时与断点续传；校验 SHA-256 后原目录覆盖变化文件，保留未变运行库与 `data/`，自检失败自动回滚；全新首次启动与更新后首次启动都会显示完整更新日志。V4.3.3 及更早版本建议手动升级一次到新版，之后自动增量更新
 
 ## 选择检测方式
 
@@ -40,7 +40,7 @@
 - **质量检查** 同口径差异达到 15% 或区间波动过大时暂停显示健康度。温度可读时，达到 40 °C 提示复测，达到 45 °C 结束采样。阈值为经验筛选条件，不保证测量精度。导出的 CSV 保留电流原值、换算倍率和初估标记。
 - 仅有电量百分比时无法测容。系统电量校正、温度及后台负载会影响结果。详见 [使用说明](使用说明.txt)。
 
-[查看 V4.3.4 更新日志](docs/CHANGELOG-V4.3.4.md) · [查看 V4.3.3 更新日志](docs/CHANGELOG-V4.3.3.md) · [查看 V4.3.2 更新日志](docs/CHANGELOG-V4.3.2.md) · [查看 V4.3.1 更新日志](docs/CHANGELOG-V4.3.1.md) · [查看 V4.3 更新日志](docs/CHANGELOG-V4.3.md) · [查看 V4.2 更新日志](docs/CHANGELOG-V4.2.md) · [查看 V4.1 更新日志](docs/CHANGELOG-V4.1.md) · [查看 V4.0 更新日志](docs/CHANGELOG-V4.0.md)
+[查看 V4.3.5 更新日志](docs/CHANGELOG-V4.3.5.md) · [查看 V4.3.4 更新日志](docs/CHANGELOG-V4.3.4.md) · [查看 V4.3.3 更新日志](docs/CHANGELOG-V4.3.3.md) · [查看 V4.3.2 更新日志](docs/CHANGELOG-V4.3.2.md) · [查看 V4.3.1 更新日志](docs/CHANGELOG-V4.3.1.md) · [查看 V4.3 更新日志](docs/CHANGELOG-V4.3.md) · [查看 V4.2 更新日志](docs/CHANGELOG-V4.2.md) · [查看 V4.1 更新日志](docs/CHANGELOG-V4.1.md) · [查看 V4.0 更新日志](docs/CHANGELOG-V4.0.md)
 
 ## 界面预览
 
